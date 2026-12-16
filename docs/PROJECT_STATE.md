@@ -1,9 +1,9 @@
 # Project State
 
-_Last updated: 2026-12-16 ~23:15 IST (Session 2)_
+_Last updated: 2026-12-16 ~23:35 IST (Session 2)_
 
 ## Current phase
-**M0 — Foundation: DONE.** **M1 — Deterministic core: IN PROGRESS** (`WorkspaceGuard` done).
+**M0 — Foundation: DONE.** **M1 — Deterministic core: DONE.** Next: M2 (LLM layer + Explore/Plan).
 
 ## Completed
 - [x] Environment inspected (see below)
@@ -14,7 +14,15 @@ _Last updated: 2026-12-16 ~23:15 IST (Session 2)_
 - [x] M0 scaffold: npm workspaces (`server/`, `web/`), shared `tsconfig.base.json` (strict), Express app with
       `GET /api/health`, Vite + React placeholder page with `/api` proxy to :3001
 - [x] M1: `server/src/tools/workspaceGuard.ts` + 37 tests (traversal, absolute/UNC/drive paths, NUL, deny-list,
-      junction and symlink escapes)
+      junction and symlink escapes). Committed and pushed as `d525325`.
+- [x] M1: `server/src/tools/fsTools.ts`: read-only listFiles / readFile / searchText (literal only), caps,
+      binary detection, denied paths and symlinks invisible (12 tests)
+- [x] M1: `server/src/workflow/stateMachine.ts`: pure transitions, approval gate, bounded re-plans (24 tests)
+- [x] M1: `server/src/store/runStore.ts`: JSON run files + `audit.jsonl`, zod-validated on load, UUID-checked ids,
+      atomic writes, per-run lock (17 tests)
+- [x] M1: `server/src/tools/commandRunner.ts`: allowlist by id, no shell, npm via `node npm-cli.js`, env scrub,
+      tree-kill timeout, output caps (10 tests). See D-006.
+- [x] M1 committed and pushed to `develop` (commit "feat: complete M1 deterministic core")
 
 ## Environment (verified 2026-12-16)
 | Item | Value |
@@ -40,6 +48,9 @@ express 5.3.0, zod 4.6.7, tsx 4.23.16, @types/express 5.0.6, react / react-dom 1
 | tsx dev server smoke test | `GET /api/health` → `{"status":"ok"}` |
 | `vitest run` server (after WorkspaceGuard), 1st run | **FAILED**: test-file bug (`it.each` read `outside` before `beforeEach` set it). Fixed. |
 | `vitest run` server, 2nd run | **35 passed, 2 skipped** (file-symlink tests skip: EPERM without Windows Developer Mode) |
+| fsTools / stateMachine / runStore / commandRunner, each run separately | 12 / 24 / 17 / 10 passed, first try |
+| `npm test` (full, end of M1) | **6 files, 98 passed, 2 skipped** |
+| `npm run typecheck`, `npm run build` (end of M1) | clean / OK |
 
 ## Known issues / risks
 1. ~~Path contains `&`~~ — resolved: folder is now `ai-codebase-navigator`. The remaining space in the user

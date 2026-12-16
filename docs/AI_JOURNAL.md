@@ -59,3 +59,16 @@ propose the first milestone. Explicitly: do not implement features yet.
   (not pass silently). Directory junctions (no privilege needed) cover the escape case for real.
 
 **Accepted / rejected:** all five architecture proposals accepted as recommended.
+
+### Session 2, part 2: rest of M1 (my request: "continue with the rest of M1")
+- The AI built `fsTools`, `stateMachine`, `runStore` and `commandRunner`, each with tests and run one at a time.
+- **Windows-specific catch:** the AI knew Node will not spawn `npm.cmd` without a shell, which CLAUDE.md
+  forbids. It started `node npm-cli.js` instead and added a real test that runs `npm --version` this way
+  (passes). Recorded as D-006.
+- Security additions **the AI proposed beyond the plan**:
+  - search is literal-only, to avoid ReDoS from LLM-supplied regexes
+  - run ids from URLs are checked against a UUID pattern before any disk access
+  - the API key and other secret-looking env vars are stripped before target-repo tests run
+  - a timeout kills the whole process tree, verified with a grandchild-process test
+  - concurrent "approve" calls on one run are serialised, tested so that exactly one wins
+- Everything passed on the first run this time (12 + 24 + 17 + 10 new tests).

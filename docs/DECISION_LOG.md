@@ -69,3 +69,25 @@ earns its place — it would be a second SDK, key and failure mode for unclear b
 **AI recommendation:** Paste ticket text (and optionally a JSON export) for MVP. Jira MCP is a stretch
 goal; it would demonstrate MCP but adds auth and setup risk without changing the core workflow.
 **User decision:** Accepted as recommended (2026-12-16).
+
+---
+
+## D-006 — How verification commands are executed
+**Status:** ACCEPTED (2026-12-16, implementation detail within the approved CLAUDE.md §4 rules; open to user review)
+
+**Problem:** CLAUDE.md requires `spawn` without a shell. On Windows, `npm`/`npx` are `.cmd` files, and Node
+refuses to spawn `.cmd` files without a shell (security fix for CVE-2024-27980). Target-repo tests also run
+with our process's environment, which would contain `ANTHROPIC_API_KEY`.
+
+**Alternatives:** (a) `shell: true` for npm only · (b) run `node <npm-cli.js>` directly · (c) add a dependency
+such as `cross-spawn`.
+**AI recommendation / implemented:** (b). Executables are limited to `node | npm | npx`; npm/npx resolve to
+`process.execPath` + npm's own JS entry point. Commands are allowlisted by id in server config; the LLM can
+only *name* an id, never pass arguments.
+- Child env is scrubbed: names matching key/token/secret/password/credential/auth/cookie/session and all
+  `npm_*` variables are removed, `CI=1` is set.
+- Timeout kills the whole process tree (`taskkill /T /F` on Windows, process group on POSIX).
+- stdout/stderr are capped per stream (default 200 kB).
+
+**Consequences:** No shell anywhere. Target repos needing other tools (pnpm, yarn, make) are unsupported for now.
+The env scrub is name-based; a secret in a variable with an innocent name would still be passed on.
