@@ -1,0 +1,71 @@
+# Decision Log
+
+Format: Problem · Alternatives · AI recommendation · User decision · Reasoning · Consequences.
+Status values: PROPOSED (awaiting user) · ACCEPTED · REJECTED · SUPERSEDED.
+
+---
+
+## D-001 — How the product orchestrates the AI workflow
+**Status:** PROPOSED (2026-12-16)
+
+**Problem:** The product must analyse, plan, wait for approval, edit files, run tests and review —
+with controls that are visible and verifiable.
+
+**Alternatives:**
+1. **Own orchestrator on the Claude Messages API** — deterministic state machine in our code; each stage
+   is one LLM call or a bounded tool loop with tools *we* define (read-only during exploration).
+2. **Claude Agent SDK** (Claude Code as a library) — built-in Read/Edit/Bash, hooks, permissions.
+   Fastest path to a capable coding agent.
+3. **Claude Managed Agents** (Anthropic-hosted loop + sandbox, beta) — hosted container, but the target
+   repo is local and would have to be uploaded/mounted; adds beta dependency and session costs.
+
+**AI recommendation:** Option 1. The assignment is judged on *controlled, explainable* AI use; with
+option 1 every permission, gate and transition is our own testable code. Option 2 would ship faster
+but the interesting control logic becomes configuration of someone else's harness, and its built-in
+Bash/Write tools need careful lockdown. Option 3 doesn't fit a local repo or the deadline.
+Honest cost of option 1: we write the tool loop and guards ourselves (~half a day).
+
+**User decision:** _pending_
+
+---
+
+## D-002 — Persistence
+**Status:** PROPOSED (2026-12-16)
+
+**Alternatives:** SQLite · JSON files per run (`.navigator/runs/<id>/run.json` + `audit.jsonl`) · in-memory only.
+**AI recommendation:** JSON files. Single user, a handful of runs, and the audit log is naturally
+append-only JSONL that a reviewer can open directly. SQLite adds a dependency without a query need.
+**User decision:** _pending_
+**Consequences:** No concurrent-write safety beyond one-process; acceptable for MVP.
+
+---
+
+## D-003 — How code changes are applied
+**Status:** PROPOSED (2026-12-16)
+
+**Alternatives:** (a) LLM gets a write tool and edits freely · (b) LLM returns edits as structured data
+(path + search/replace blocks or full content), server validates and applies · (c) LLM returns a unified diff.
+**AI recommendation:** (b). Server checks each path against the approved list and the guard before
+writing; search/replace fails loudly if the anchor text doesn't match (catches hallucinated code
+context). Unified diffs from LLMs are frequently malformed. All writes on a new git branch → reversible.
+**User decision:** _pending_
+
+---
+
+## D-004 — Models
+**Status:** PROPOSED (2026-12-16)
+
+**Alternatives:** Claude Opus 5.5 for all stages · Sonnet 5.5 / Haiku 5.5 for exploration to cut cost ·
+add Gemini as a second reviewer.
+**AI recommendation:** Start with `claude-opus-5-5` everywhere (config-driven per stage), measure cost
+on real runs, then decide whether to downshift a stage. No Gemini unless a cross-model-review experiment
+earns its place — it would be a second SDK, key and failure mode for unclear benefit.
+**User decision:** _pending_ (cost trade-off is the user's call)
+
+---
+
+## D-005 — Ticket input
+**Status:** PROPOSED (2026-12-16)
+**AI recommendation:** Paste ticket text (and optionally a JSON export) for MVP. Jira MCP is a stretch
+goal; it would demonstrate MCP but adds auth and setup risk without changing the core workflow.
+**User decision:** _pending_
