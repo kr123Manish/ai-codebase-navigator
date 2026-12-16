@@ -1,6 +1,6 @@
 # Project Plan — AI Codebase Navigator & Feature Builder
 
-Status: **PROPOSED (awaiting user approval of D-001…D-004 in DECISION_LOG.md)**
+Status: **APPROVED** (2026-12-16, user accepted D-001…D-005 in DECISION_LOG.md)
 Deadline: Fri 2026-12-18 15:00 IST. Plan created: Wed 2026-12-16 ~22:30 IST (~40 working hours left).
 
 ## 1. Scope

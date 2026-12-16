@@ -6,7 +6,7 @@ Status values: PROPOSED (awaiting user) · ACCEPTED · REJECTED · SUPERSEDED.
 ---
 
 ## D-001 — How the product orchestrates the AI workflow
-**Status:** PROPOSED (2026-12-16)
+**Status:** ACCEPTED (2026-12-16, user approved all proposals D-001…D-005 together)
 
 **Problem:** The product must analyse, plan, wait for approval, edit files, run tests and review —
 with controls that are visible and verifiable.
@@ -25,47 +25,47 @@ but the interesting control logic becomes configuration of someone else's harnes
 Bash/Write tools need careful lockdown. Option 3 doesn't fit a local repo or the deadline.
 Honest cost of option 1: we write the tool loop and guards ourselves (~half a day).
 
-**User decision:** _pending_
+**User decision:** Accepted as recommended (2026-12-16).
 
 ---
 
 ## D-002 — Persistence
-**Status:** PROPOSED (2026-12-16)
+**Status:** ACCEPTED (2026-12-16, user approved all proposals D-001…D-005 together)
 
 **Alternatives:** SQLite · JSON files per run (`.navigator/runs/<id>/run.json` + `audit.jsonl`) · in-memory only.
 **AI recommendation:** JSON files. Single user, a handful of runs, and the audit log is naturally
 append-only JSONL that a reviewer can open directly. SQLite adds a dependency without a query need.
-**User decision:** _pending_
+**User decision:** Accepted as recommended (2026-12-16).
 **Consequences:** No concurrent-write safety beyond one-process; acceptable for MVP.
 
 ---
 
 ## D-003 — How code changes are applied
-**Status:** PROPOSED (2026-12-16)
+**Status:** ACCEPTED (2026-12-16, user approved all proposals D-001…D-005 together)
 
 **Alternatives:** (a) LLM gets a write tool and edits freely · (b) LLM returns edits as structured data
 (path + search/replace blocks or full content), server validates and applies · (c) LLM returns a unified diff.
 **AI recommendation:** (b). Server checks each path against the approved list and the guard before
 writing; search/replace fails loudly if the anchor text doesn't match (catches hallucinated code
 context). Unified diffs from LLMs are frequently malformed. All writes on a new git branch → reversible.
-**User decision:** _pending_
+**User decision:** Accepted as recommended (2026-12-16).
 
 ---
 
 ## D-004 — Models
-**Status:** PROPOSED (2026-12-16)
+**Status:** ACCEPTED (2026-12-16, user approved all proposals D-001…D-005 together)
 
 **Alternatives:** Claude Opus 5.5 for all stages · Sonnet 5.5 / Haiku 5.5 for exploration to cut cost ·
 add Gemini as a second reviewer.
 **AI recommendation:** Start with `claude-opus-5-5` everywhere (config-driven per stage), measure cost
 on real runs, then decide whether to downshift a stage. No Gemini unless a cross-model-review experiment
 earns its place — it would be a second SDK, key and failure mode for unclear benefit.
-**User decision:** _pending_ (cost trade-off is the user's call)
+**User decision:** Accepted as recommended (2026-12-16). Revisit after measuring cost on real runs.
 
 ---
 
 ## D-005 — Ticket input
-**Status:** PROPOSED (2026-12-16)
+**Status:** ACCEPTED (2026-12-16, user approved all proposals D-001…D-005 together)
 **AI recommendation:** Paste ticket text (and optionally a JSON export) for MVP. Jira MCP is a stretch
 goal; it would demonstrate MCP but adds auth and setup risk without changing the core workflow.
-**User decision:** _pending_
+**User decision:** Accepted as recommended (2026-12-16).

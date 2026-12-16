@@ -1,20 +1,20 @@
 # Next Session
 
-_Updated: 2026-12-16 end of planning step (Session 1)_
+_Updated: 2026-12-16 ~23:15 IST (Session 2)_
 
-1. **Accomplished:** environment inspected; persistent docs created; git initialised; MVP architecture,
-   milestones (M0–M5) and decisions D-001…D-005 proposed.
-2. **Current stage:** M0 Foundation — planning complete, scaffold not started.
-3. **Last completed step:** docs + `git init`.
-4. **Incomplete task:** user approval of D-001…D-005 and folder-rename question; then M0 scaffold.
-5. **Files being worked on:** `docs/*`, `CLAUDE.md`.
-6. **Commands executed:** `node -v`, `npm -v`, `git --version`, `claude --version`, env-var name check,
-   `ant auth status` (not installed), `git init -b main`.
-7. **Latest test results:** none (no code yet).
-8. **Errors / blockers:** no `ANTHROPIC_API_KEY`; unverified `&`-in-path risk.
+1. **Accomplished:** GitHub remote connected; first commit pushed to `develop` + `main`; D-001…D-005 accepted;
+   M0 scaffold (workspaces, Express, Vite/React, Vitest, strict TS) green; M1 `WorkspaceGuard` + tests.
+2. **Current stage:** M1 Deterministic core, in progress.
+3. **Last completed step:** `WorkspaceGuard` (35 passed, 2 skipped).
+4. **Incomplete task:** rest of M1: read-only fs tools, state machine, run store + audit log, command runner.
+5. **Files being worked on:** `server/src/tools/*`, `server/test/tools/*`.
+6. **Commands executed:** `npm install` (5 runs), `npm test`, `npm run typecheck`, `npm run build`,
+   tsx smoke test, `vitest run --root server`.
+7. **Latest test results:** 35 passed, 2 skipped (see PROJECT_STATE.md).
+8. **Errors / blockers:** no `ANTHROPIC_API_KEY` (needed at M2). M0/M1 work is **not committed yet**.
 9. **Next three actions:**
-   1. Record user decisions in DECISION_LOG.md (D-001…D-005, folder rename).
-   2. M0 scaffold: root `package.json` (npm workspaces), `server/` (TS + Express + Vitest), `web/` (Vite React TS);
-      run `npm install`, `npm test`, `npx tsc --noEmit` — this also verifies the `&`-path risk.
-   3. Start M1: `WorkspaceGuard` with tests (traversal, symlink, deny-list) first.
-10. **Resume instructions:** follow CLAUDE.md §8. If D-001 is still PROPOSED, ask the user before writing app code.
+   1. `server/src/tools/fsTools.ts`: read-only `listFiles`, `readFile` (size cap), `searchText`, all through the guard.
+   2. `server/src/workflow/stateMachine.ts` with illegal-transition tests.
+   3. `server/src/store/runStore.ts` (JSON + `audit.jsonl`) and `server/src/tools/commandRunner.ts`
+      (allowlist, `spawn` without shell, timeout, output cap).
+10. **Resume instructions:** follow CLAUDE.md §8. Work on branch `develop`.
