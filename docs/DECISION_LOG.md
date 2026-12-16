@@ -91,3 +91,51 @@ only *name* an id, never pass arguments.
 
 **Consequences:** No shell anywhere. Target repos needing other tools (pnpm, yarn, make) are unsupported for now.
 The env scrub is name-based; a secret in a variable with an innocent name would still be passed on.
+
+---
+
+## D-007 — LLM layer details (M2)
+**Status:** ACCEPTED by AI as implementation detail (2026-12-16); **needs user confirmation on the fallback point**.
+
+**Decisions (each checked against the Claude API docs bundled with Claude Code, SDK `@anthropic-ai/sdk` 1.22.0):**
+1. **Beta Messages API + server-side refusal fallback** (`fallbacks: "default"`, beta `server-side-fallback-2026-07-01`).
+   If a safety classifier declines a request (plausible false positive on security-related code), the API reruns
+   it on a fallback model in the same call. The SDK guidance makes this the default for `claude-opus-5-5`.
+   Cost: the rescue bills at the fallback model's rates. It can be turned off with `refusalFallback: false`.
+2. **Streaming + `finalMessage()`** for every call, to avoid HTTP timeouts on long thinking turns.
+3. **Adaptive thinking (always on for Opus 5.5) + explicit `effort: "high"`** for planning. Opus 5.5's default is
+   `medium`; planning quality matters more than cost here. Configurable per stage.
+4. **Plan delivered through a `submit_plan` tool**, validated by zod, then by `planValidator`. Validation errors
+   go back to the model as a tool error (up to 3 attempts) instead of a full re-plan. Not `strict: true`: we
+   validate ourselves either way, and avoid schema-subset limits.
+5. **Manual tool loop**, not the SDK's beta Tool Runner: we need per-call audit, bounded turns/nudges, and our
+   own error classification (model-caused errors go back to the model, others fail the run).
+6. A refusal (`stop_reason: "refusal"`) or truncation (`max_tokens`) throws a typed error; that turn's tool calls
+   are never executed.
+
+---
+
+## D-008 — Demo mode with a scripted LLM stand-in
+**Status:** ACCEPTED by AI (2026-12-16) after the user asked to "complete it in auto pilot mode so I can see something".
+
+**Problem:** No API credentials on this machine, but the user wants to see the product working.
+**Decision:** `DemoLLMClient` returns pre-scripted responses for `examples/sample-repo` + ticket INV-42. It is
+**labelled everywhere** (UI, run record, report, model name `demo-scripted (no AI)`), so it can't be mistaken for real AI
+output. All deterministic parts run for real on a fresh git repo, including the target's real `npm test`.
+**Consequences:** The demo proves the control flow, guards and UI; it does not prove the quality of Claude's
+planning or code. That still needs one live run (`mode: "claude"`).
+
+---
+
+## D-009 — M3 safety details (implementation, git, API)
+**Status:** ACCEPTED by AI as implementation detail (2026-12-16); open to user review.
+- Changes are left **uncommitted** on branch `navigator/<run-id>`. Committing would run the target repo's git hooks,
+  and the developer should review before committing.
+- Every git call runs with `core.hooksPath` pointed at an empty folder and `core.fsmonitor=false`. Otherwise
+  `git switch` could run a repo-configured program.
+- The workspace must be a git repo with no uncommitted changes, checked at run creation and again before writing.
+- Edits are all-or-nothing: every edit is validated (approved path, guard, exact single match) before any file is written.
+- The API listens on 127.0.0.1 only, rejects requests whose `Origin` is not the app itself, and accepts only JSON
+  POST bodies. This blocks a malicious website from driving the local API (CSRF); there is no login.
+- Default verification commands are the target repo's own `npm test` / `npm run typecheck` / `npm run lint`.
+  Never `npx <pkg>`, which could download and run new code.

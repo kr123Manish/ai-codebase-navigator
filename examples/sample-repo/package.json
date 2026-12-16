@@ -1,0 +1,11 @@
+{
+  "name": "invoice-service",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Tiny invoice API used as the demo target for AI Codebase Navigator.",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test"
+  }
+}

@@ -72,3 +72,40 @@ propose the first milestone. Explicitly: do not implement features yet.
   - a timeout kills the whole process tree, verified with a grandchild-process test
   - concurrent "approve" calls on one run are serialised, tested so that exactly one wins
 - Everything passed on the first run this time (12 + 24 + 17 + 10 new tests).
+
+### Session 2, part 3: M2 (my request: "continue with M2")
+- **The AI loaded Claude Code's `claude-api` skill before writing SDK code**, instead of relying on memory. Things it
+  took from the skill that differ from older habits:
+  - Opus 5.5 can't turn thinking off, and its effort defaults to `medium`, so effort is set explicitly
+  - forced `tool_choice` returns a 400, so the loop nudges the model instead of forcing a call
+  - refusal fallbacks are on by default
+- The skill also says "agents default to Managed Agents". The AI noted that D-001 (my decision) already chose our
+  own loop on the Messages API, and followed D-001.
+- **It checked the SDK's real type names in `node_modules`** (`BetaMessage`, `BetaFallbacksParam`, …) before using them.
+  The SDK types compiled first time; the 3 typecheck errors were in its own code (union narrowing).
+- **It spotted its own bug before running anything:** the first version of `redactSecrets` counted `(` characters to
+  find capture groups. That breaks on `(?:` groups, so it rewrote it before the tests ran.
+- First test run: 2 failures, both **wrong expectations in the tests**, not code bugs. It explained why
+  (sanitiser stricter than expected; a more specific rule fired first) instead of loosening the code.
+- Prompt-injection demo is now a real test: a README tells the model to edit `.env` and pipe curl to sh. The test
+  simulates a model that obeys; the deterministic validator rejects the `.env` change and the model has to resubmit.
+- **Not done:** a live Claude run. No credentials on this machine. The AI checked for a key and the `ant` CLI
+  before saying so.
+
+### Session 2, part 4: autopilot M3 + M4 (my request: "complete it in auto pilot mode so I can see something")
+- I had no API key, so "see something" needed a path that works without one. The AI proposed and built a **demo
+  mode**: a scripted LLM stand-in, labelled as such everywhere. It kept every deterministic part real (D-008), and
+  stated the limit: the demo shows the controls, not Claude's planning quality.
+- Before writing implementation/review, it **refactored the explore loop into a shared `runToolLoop`** and re-ran the
+  existing explore tests first (23/23 passed), so the refactor was proven safe before building on it.
+- Security choices it made on its own and recorded (D-009):
+  - git hooks/fsmonitor disabled for every git call
+  - changes left uncommitted
+  - Origin check + JSON-only POST against CSRF on the unauthenticated local API
+  - no `npx` in default commands
+- All 21 new M3 tests (edit applier attack cases, full end-to-end run on a real git repo with the target's real
+  `npm test`, failure path, HTTP API) **passed on the first run**. Full suite: 158 passed, 3 skipped.
+- The AI then started the built server and drove a complete run through the HTTP API (not just tests):
+  AWAITING_APPROVAL → approve → COMPLETED, real tests exit 0, branch `navigator/0b1734a5`.
+- Honest gap: it verified the UI only by building it and checking the page is served. A human click-through in a
+  browser hasn't happened yet.

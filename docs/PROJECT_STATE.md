@@ -3,7 +3,11 @@
 _Last updated: 2026-12-16 ~23:35 IST (Session 2)_
 
 ## Current phase
-**M0 — Foundation: DONE.** **M1 — Deterministic core: DONE.** Next: M2 (LLM layer + Explore/Plan).
+**M0–M4 DONE and working end to end in demo mode.** Live Claude run still BLOCKED (no credentials).
+Next: M5 (browser click-through, live run, second ticket, recording, polish).
+
+## How to see it
+`npm start` → http://127.0.0.1:3001 → "Load demo repo + ticket" → Start → Approve.
 
 ## Completed
 - [x] Environment inspected (see below)
@@ -23,6 +27,23 @@ _Last updated: 2026-12-16 ~23:35 IST (Session 2)_
 - [x] M1: `server/src/tools/commandRunner.ts`: allowlist by id, no shell, npm via `node npm-cli.js`, env scrub,
       tree-kill timeout, output caps (10 tests). See D-006.
 - [x] M1 committed and pushed to `develop` (commit "feat: complete M1 deterministic core")
+- [x] M2: `@anthropic-ai/sdk` 1.22.0 installed. `llm/`: `LLMClient` interface (SDK beta types), `AnthropicLLMClient`
+      (streaming, refusal fallback, lazy client), `FakeLLMClient` (scripted, records requests)
+- [x] M2: `security/untrusted.ts` (wrapping that content cannot escape), `security/redact.ts` (token formats,
+      quoted/env assignments, URL passwords; leaves ordinary code alone)
+- [x] M2: `stages/planSchema.ts` (zod; tool JSON schema generated from it), `stages/planValidator.ts`
+      (exists / not exists / guard / deny-list / duplicates / command allowlist / change limit)
+- [x] M2: `stages/explorePlan.ts`: bounded manual tool loop, read-only tools, submit_plan with validation feedback,
+      nudges, refusal/truncation handling, per-call and per-tool audit
+- [ ] M2: one real run against the sample repo (needs credentials; test is written: `test/live/explorePlan.live.test.ts`)
+- [x] M3: `tools/editApplier.ts` (all-or-nothing, approved-scope, exact single match, CRLF-tolerant), `tools/git.ts`
+      (hooks disabled), `stages/{toolLoop,implement,verify,review,report}.ts`, `workflow/orchestrator.ts`,
+      `api/routes.ts` (Origin guard, JSON-only, error mapping), `config.ts`, `demo/demoRepo.ts`, `llm/demoLLMClient.ts`
+- [x] M4: React UI: new-run form with demo loader, run list, stepper, plan view, approve/reject, diff, test output,
+      review, report, audit log (`web/src/{App,RunView,StateBadge,api}.tsx|ts`, `styles.css`)
+- [x] `examples/sample-repo` (invoice service, node:test, planted README injection) + `examples/tickets/INV-42.md`
+- [x] README with run instructions; `npm start` builds and serves UI + API on :3001
+- [x] M2–M4 committed and pushed to `develop` (commit "feat: M2-M4 …")
 
 ## Environment (verified 2026-12-16)
 | Item | Value |
@@ -51,6 +72,17 @@ express 5.3.0, zod 4.6.7, tsx 4.23.16, @types/express 5.0.6, react / react-dom 1
 | fsTools / stateMachine / runStore / commandRunner, each run separately | 12 / 24 / 17 / 10 passed, first try |
 | `npm test` (full, end of M1) | **6 files, 98 passed, 2 skipped** |
 | `npm run typecheck`, `npm run build` (end of M1) | clean / OK |
+| `tsc --noEmit` server, first M2 typecheck | **3 errors** in planValidator (union narrowing by truthiness); fixed with an `ok` discriminant |
+| M2 tests, first run | **2 failed / 37 passed**: both were wrong test expectations (sanitiser also replaces `=`; a more specific redaction rule fired first). Assertions corrected, code unchanged. |
+| `npm test` (full, end of M2) | **11 files passed, 1 skipped; 137 passed, 3 skipped** (2 symlink + 1 live LLM) |
+| `npm run typecheck`, `npm run build` (end of M2) | clean / OK |
+| Live LLM test | **not run**: no `ANTHROPIC_API_KEY`, `ant` CLI not installed |
+| explore tests after `toolLoop` refactor | 23/23 passed |
+| M3 new tests (editApplier, orchestrator e2e with real git + real `npm test`, API) | **21/21 passed, first run** |
+| `npm test` (full, end of M4) | **14 files passed, 1 skipped; 158 passed, 3 skipped** |
+| `npm run typecheck`, `npm run build` (end of M4) | clean / OK (web 232 kB JS) |
+| Live server smoke run (`node server/dist/index.js`, demo run via HTTP) | UI served; run COMPLETED; target `npm test` exit 0; review looks_good |
+| Human click-through of the UI in a browser | **not done yet** |
 
 ## Known issues / risks
 1. ~~Path contains `&`~~ — resolved: folder is now `ai-codebase-navigator`. The remaining space in the user
@@ -65,4 +97,5 @@ express 5.3.0, zod 4.6.7, tsx 4.23.16, @types/express 5.0.6, react / react-dom 1
 6. Tight deadline (~40h). Cut order defined in PROJECT_PLAN §3.
 
 ## Blockers
-- API key for live LLM runs (needed by M2).
+- Credentials for live LLM runs: `ant auth login` (needs `ant` CLI) or `ANTHROPIC_API_KEY`. Blocks M2's live run
+  and every end-to-end demo; all Fake-client work proceeds without it.

@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { appendFile, mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
+import { PlanSchema } from "../stages/planSchema.js";
+import { ReviewSchema } from "../stages/review.js";
 import {
   INITIAL_SNAPSHOT,
   IllegalTransitionError,
@@ -19,19 +21,60 @@ const HistoryEntrySchema = z.object({
   to: z.enum(WORKFLOW_STATES),
 });
 
+export const CommandResultSchema = z.object({
+  commandId: z.string(),
+  display: z.string(),
+  exitCode: z.number().nullable(),
+  signal: z.string().nullable(),
+  timedOut: z.boolean(),
+  durationMs: z.number(),
+  stdout: z.string(),
+  stderr: z.string(),
+  stdoutTruncated: z.boolean(),
+  stderrTruncated: z.boolean(),
+});
+
+export const ImplementationSchema = z.object({
+  branch: z.string(),
+  baseBranch: z.string(),
+  baseCommit: z.string(),
+  files: z.array(z.object({ path: z.string(), created: z.boolean() })),
+  untouchedApprovedFiles: z.array(z.string()),
+  notes: z.string(),
+  diff: z.string(),
+  diffStat: z.string(),
+});
+
+export const RUN_MODES = ["demo", "claude"] as const;
+export type RunMode = (typeof RUN_MODES)[number];
+
 export const RunRecordSchema = z.object({
   id: z.uuid(),
   createdAt: z.string(),
   updatedAt: z.string(),
   ticket: z.string(),
   workspaceRoot: z.string(),
+  mode: z.enum(RUN_MODES).default("claude"),
+  model: z.string().optional(),
   workflow: z.object({ state: z.enum(WORKFLOW_STATES), replanCount: z.number().int().min(0) }),
   history: z.array(HistoryEntrySchema),
   feedback: z.array(z.string()),
   lastError: z.string().optional(),
+  /** Human-readable description of what the run is doing right now. */
+  progress: z.string().optional(),
+  plan: PlanSchema.optional(),
+  planWarnings: z.array(z.string()).optional(),
+  implementation: ImplementationSchema.optional(),
+  verification: z.array(CommandResultSchema).optional(),
+  review: ReviewSchema.optional(),
+  report: z.string().optional(),
 });
 
 export type RunRecord = z.infer<typeof RunRecordSchema>;
+/** Fields stages may fill in after creation. Identity, workflow and history are owned by the store. */
+export type RunPatch = Partial<
+  Pick<RunRecord, "progress" | "plan" | "planWarnings" | "implementation" | "verification" | "review" | "report" | "model">
+>;
 
 export const AUDIT_KINDS = [
   "run_created",
@@ -104,7 +147,7 @@ export class RunStore {
     this.maxReplans = options.maxReplans;
   }
 
-  async create(input: { ticket: string; workspaceRoot: string }): Promise<RunRecord> {
+  async create(input: { ticket: string; workspaceRoot: string; mode?: RunMode; model?: string }): Promise<RunRecord> {
     const id = this.newId();
     const dir = this.runDir(id);
     const at = this.timestamp();
@@ -114,6 +157,8 @@ export class RunStore {
       updatedAt: at,
       ticket: input.ticket,
       workspaceRoot: input.workspaceRoot,
+      mode: input.mode ?? "claude",
+      ...(input.model === undefined ? {} : { model: input.model }),
       workflow: { ...INITIAL_SNAPSHOT },
       history: [],
       feedback: [],
@@ -193,6 +238,16 @@ export class RunStore {
       };
       await this.writeRun(updated);
       await this.appendAudit(id, "transition", { from, to: next.state, event });
+      return updated;
+    });
+  }
+
+  /** Updates stage output fields (never the workflow state, which only changes through applyEvent). */
+  async patch(id: string, patch: RunPatch): Promise<RunRecord> {
+    return this.withLock(id, async () => {
+      const run = await this.get(id);
+      const updated: RunRecord = { ...run, ...patch, updatedAt: this.timestamp() };
+      await this.writeRun(updated);
       return updated;
     });
   }

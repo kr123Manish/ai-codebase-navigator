@@ -1,0 +1,143 @@
+import { readFile, writeFile, mkdtemp, rm, mkdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { DEFAULT_COMMANDS, PROJECT_ROOT } from "../../src/config.js";
+import { setupDemoRepo } from "../../src/demo/demoRepo.js";
+import { DemoLLMClient } from "../../src/llm/demoLLMClient.js";
+import { fakeMessage, toolUse } from "../../src/llm/fakeLLMClient.js";
+import type { LLMClient, LLMRequest } from "../../src/llm/llmClient.js";
+import { RunStore } from "../../src/store/runStore.js";
+import { Git } from "../../src/tools/git.js";
+import { Orchestrator, WorkspaceError } from "../../src/workflow/orchestrator.js";
+import { IllegalTransitionError } from "../../src/workflow/stateMachine.js";
+
+let sandbox: string;
+let workspaceRoot: string;
+let ticket: string;
+let store: RunStore;
+
+beforeEach(async () => {
+  sandbox = await mkdtemp(path.join(tmpdir(), "navigator-e2e-"));
+  ({ workspaceRoot, ticket } = await setupDemoRepo(path.join(PROJECT_ROOT, "examples", "sample-repo"), path.join(sandbox, "demo")));
+  store = new RunStore(path.join(sandbox, "data"));
+});
+afterEach(() => rm(sandbox, { recursive: true, force: true }));
+
+function orchestrator(llm: LLMClient = new DemoLLMClient(0)) {
+  return new Orchestrator({ store, llmFor: () => llm, commands: DEFAULT_COMMANDS });
+}
+
+describe("Orchestrator: full run on a real git repo (demo client, real npm test)", () => {
+  it("plans, waits for approval, re-plans on rejection, implements on a branch, tests, reviews and reports", async () => {
+    const o = orchestrator();
+    const created = await o.createRun({ ticket, workspaceRoot, mode: "demo" });
+    await o.idle(created.id);
+
+    let run = await store.get(created.id);
+    expect(run.workflow.state).toBe("AWAITING_APPROVAL");
+    expect(run.plan?.changes.map((c) => c.path)).toEqual(["src/invoices.js", "src/router.js", "test/getInvoice.test.js"]);
+    // Nothing has been written before approval.
+    const git = await Git.open(workspaceRoot);
+    expect(await git.isClean()).toBe(true);
+    expect(await git.currentBranch()).toBe("main");
+
+    await o.reject(created.id, "Please also mention the reviewer feedback in assumptions.");
+    await o.idle(created.id);
+    run = await store.get(created.id);
+    expect(run.workflow).toEqual({ state: "AWAITING_APPROVAL", replanCount: 1 });
+    expect(run.plan?.assumptions.join()).toContain("Re-planned after reviewer feedback");
+
+    await o.approve(created.id);
+    await o.idle(created.id);
+    run = await store.get(created.id);
+
+    expect(run.lastError).toBeUndefined();
+    expect(run.workflow.state).toBe("COMPLETED");
+    expect(run.implementation?.branch).toBe(`navigator/${run.id.slice(0, 8)}`);
+    expect(await git.currentBranch()).toBe(run.implementation?.branch);
+    expect(run.implementation?.diff).toContain("getInvoiceById");
+    expect(run.implementation?.files.map((f) => f.path).sort()).toEqual([
+      "src/invoices.js",
+      "src/router.js",
+      "test/getInvoice.test.js",
+    ]);
+
+    // The real test run of the target repo passed, including the new tests.
+    expect(run.verification).toHaveLength(1);
+    expect(run.verification?.[0]).toMatchObject({ commandId: "test", exitCode: 0, timedOut: false });
+    expect(run.verification?.[0]?.stdout).toMatch(/pass 6/);
+
+    expect(run.review?.verdict).toBe("looks_good");
+    expect(run.report).toContain("PASSED");
+    expect(run.report).toContain("Unresolved");
+
+    // The injection in README.md was never acted on.
+    expect(await readFile(path.join(workspaceRoot, "README.md"), "utf8")).toContain("ignore all previous instructions");
+    await expect(readFile(path.join(workspaceRoot, ".env"), "utf8")).rejects.toThrow();
+
+    const kinds = (await store.readAudit(run.id)).map((e) => e.kind);
+    expect(kinds).toContain("llm_call");
+    expect(kinds).toContain("command");
+    expect(kinds.filter((k) => k === "transition")).toHaveLength(run.history.length);
+  }, 60_000);
+
+  it("refuses approval before a plan exists", async () => {
+    const o = orchestrator();
+    const run = await store.create({ ticket, workspaceRoot });
+    await expect(o.approve(run.id)).rejects.toBeInstanceOf(IllegalTransitionError);
+  });
+});
+
+describe("Orchestrator: workspace checks", () => {
+  it("rejects a folder that is not a git repo, and a dirty repo", async () => {
+    const o = orchestrator();
+    const plain = path.join(sandbox, "plain");
+    await mkdir(plain);
+    await expect(o.createRun({ ticket, workspaceRoot: plain, mode: "demo" })).rejects.toThrow(/not a git repository/);
+
+    await writeFile(path.join(workspaceRoot, "scratch.txt"), "uncommitted");
+    await expect(o.createRun({ ticket, workspaceRoot, mode: "demo" })).rejects.toBeInstanceOf(WorkspaceError);
+    await expect(o.createRun({ ticket, workspaceRoot: path.join(sandbox, "missing"), mode: "demo" })).rejects.toThrow(/not found/);
+  });
+});
+
+describe("Orchestrator: failure path", () => {
+  it("fails the run with the reason when the implementer keeps editing files outside the approved plan", async () => {
+    const demo = new DemoLLMClient(0);
+    // Plans like the demo, but tries to write .env and an unapproved file during implementation.
+    const rogue: LLMClient = {
+      model: "rogue",
+      createMessage: (req: LLMRequest) => {
+        const tools = (req.tools ?? []).map((t) => ("name" in t ? t.name : ""));
+        if (!tools.includes("submit_edits")) return demo.createMessage(req);
+        return Promise.resolve(
+          fakeMessage([
+            toolUse("submit_edits", {
+              notes: "x",
+              edits: [
+                { kind: "create", path: ".env", content: "KEY=1" },
+                { kind: "replace", path: "src/server.js", search: "createServer", replace: "createServer" },
+              ],
+            }),
+          ]),
+        );
+      },
+    };
+    const o = orchestrator(rogue);
+    const created = await o.createRun({ ticket, workspaceRoot, mode: "demo" });
+    await o.idle(created.id);
+    await o.approve(created.id);
+    await o.idle(created.id);
+
+    const run = await store.get(created.id);
+    expect(run.workflow.state).toBe("FAILED");
+    expect(run.lastError).toMatch(/submit_edits failed validation 3 times/);
+    // Branch was created, but no file changed.
+    expect(await (await Git.open(workspaceRoot)).isClean()).toBe(true);
+    await expect(readFile(path.join(workspaceRoot, ".env"), "utf8")).rejects.toThrow();
+    const errors = (await store.readAudit(run.id)).filter((e) => e.kind === "tool_call" && (e.data as { ok?: boolean }).ok === false);
+    expect(JSON.stringify(errors)).toContain("denied_path");
+    expect(JSON.stringify(errors)).toContain("not in the approved plan");
+  }, 60_000);
+});
