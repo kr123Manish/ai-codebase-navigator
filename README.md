@@ -4,7 +4,7 @@ Give it a ticket and a local git repo. It explores the code, proposes a plan, **
 implements the change on a new branch, runs the repo's real tests, gets an independent AI review, and reports
 what changed and what is still unresolved.
 
-Built for the Billeasy "AI Native Software Engineer" challenge. How the AI was used to build it:
+Built for the Hackthon challenge. How the AI was used to build it:
 [`docs/AI_JOURNAL.md`](docs/AI_JOURNAL.md). Decisions: [`docs/DECISION_LOG.md`](docs/DECISION_LOG.md).
 
 ## Run it

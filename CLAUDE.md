@@ -8,7 +8,7 @@ A tool that takes a software requirement (e.g. a Jira ticket), explores a target
 produces an implementation plan, gets **human approval**, implements the change, runs real tests
 and static checks, gets an **independent AI review**, and explains what changed and what is unresolved.
 
-Built for the Billeasy "AI Native Software Engineer" challenge. Deadline: **Fri 2026-12-18, 15:00 IST**.
+Built for the Hackthon challenge. Deadline: **Fri 2026-12-18, 15:00 IST**.
 The submission must show *how a developer and AI collaborate*, not just working code.
 
 There are two AI layers — keep them distinct in code and in docs:
