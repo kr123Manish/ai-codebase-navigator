@@ -37,9 +37,12 @@ Ticket + repo
    Tests pass and review is good     → COMPLETED, with a report
    Tests fail or review has problems → YOUR DECISION:
         accept as is (noted in the report), or request one repair → back to step 4
+   ↓
+6. Pull request     Only when you click: commit the changed files, push the branch,
+                    open GitHub's PR page. You click Create.
 ```
 
-The two human checkpoints, approving the plan and deciding on a flawed result, are enforced by a **state machine** in
+The human checkpoints (approving the plan, deciding on a flawed result, and pushing) are enforced by a **state machine** in
 code. No AI output can skip them.
 
 ## The core design rule
@@ -65,8 +68,9 @@ happens.
 - **Commands:** only from an allowlist, started without a shell (so no `&&` or pipes), with a timeout and an output
   limit. API keys are removed from the environment before the repo's tests run.
 - **Secrets** are redacted before anything is sent to the AI.
-- **Git:** changes go on a new `navigator/<id>` branch and are left uncommitted for the developer to review. The
-  target repo's git hooks are switched off.
+- **Git:** changes go on a new `navigator/<id>` branch and stay uncommitted until the developer clicks **Commit and
+  push**. Then only the changed files are committed and only that branch is pushed. The app stores no GitHub token,
+  and the developer creates the PR on GitHub. The target repo's git hooks are switched off.
 - **Local API:** listens only on the developer's own machine, rejects requests from other websites, and accepts JSON
   only.
 - **Audit log:** every AI call, tool call, command and state change is written to `.navigator/runs/<id>/audit.jsonl`.
@@ -121,14 +125,14 @@ production" section says when Postgres and Prisma, Redis, Docker or Kubernetes w
 
 ## Proof it works
 
-Results as of 2026-12-17:
+Results as of 2026-12-18:
 
 | Check | Result |
 |---|---|
-| Server tests (Windows) | 184 passed, 3 skipped (2 need symlink rights, 1 needs an API key) |
-| Server tests (Linux) | 186 passed, 1 skipped |
-| UI tests | 9 passed |
-| Full flow in a real browser | Plan, reject, approve, failed attempt, repair, completed, with no errors |
+| Server tests (Windows) | 203 passed, 3 skipped (2 need symlink rights, 1 needs an API key) |
+| Server tests (Linux) | 205 passed, 1 skipped |
+| UI tests | 11 passed |
+| Full flow in a real browser | Plan, reject, approve, failed attempt, repair, completed, push, PR link, with no errors |
 
 ## Stories from building it
 
@@ -146,6 +150,7 @@ Results as of 2026-12-17:
 - Claude has not been run live yet; the demo shows the controls, not Claude's planning quality.
 - The target repo's tests run directly on the machine, with no container.
 - Interrupted runs are not resumed; they are marked failed.
+- Repositories must be cloned by hand; the tool takes a local folder, not a URL.
 - Two copies of the app sharing one data folder can still interfere with each other.
 
 ## Questions people ask

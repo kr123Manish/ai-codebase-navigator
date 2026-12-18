@@ -10,12 +10,17 @@ import type { RunMode, RunRecord, RunStore } from "../store/runStore.js";
 import { CommandRunner, type CommandSpec } from "../tools/commandRunner.js";
 import { FsTools } from "../tools/fsTools.js";
 import { Git, GitError } from "../tools/git.js";
+import { cleanText, compareUrl, parseGitHubRemote, titleFromTicket } from "../tools/pullRequest.js";
 import { WorkspaceGuard } from "../tools/workspaceGuard.js";
 import { attentionReasons } from "./attention.js";
 import { TERMINAL_STATES, WAITING_STATES } from "./stateMachine.js";
 
 export class WorkspaceError extends Error {
   override readonly name = "WorkspaceError";
+}
+
+export class PublishError extends Error {
+  override readonly name = "PublishError";
 }
 
 export interface OrchestratorDeps {
@@ -79,6 +84,43 @@ export class Orchestrator {
     const run = await store.applyEvent(id, { type: "request_repair", feedback });
     this.background(id, () => this.repair(id, feedback));
     return run;
+  }
+
+  /**
+   * Third human checkpoint (D-013): only when the developer asks, after the run is finished, commit exactly the
+   * changed files and push the branch. The PR itself is created by the developer on GitHub's page.
+   */
+  async publish(id: string): Promise<RunRecord> {
+    const { store } = this.deps;
+    return store.withRunLock(id, async (run) => {
+      if (run.workflow.state !== "COMPLETED") throw new PublishError("only a completed run can be pushed");
+      if (run.pullRequest) throw new PublishError(`already pushed to ${run.pullRequest.remote} as ${run.pullRequest.branch}`);
+      const impl = run.implementation;
+      if (!impl || impl.files.length === 0) throw new PublishError("this run has no changes to push");
+      await assertUntouched(run);
+
+      const git = await Git.open(run.workspaceRoot);
+      const remoteUrl = await git.remoteUrl("origin");
+      if (!remoteUrl) throw new PublishError('the repository has no remote called "origin"; add one or push the branch yourself');
+
+      const title = titleFromTicket(run.ticket);
+      const body = pullRequestBody(run);
+      const commit = await git.commitFiles(impl.files.map((f) => f.path), `${title}\n\n${body}`);
+      await store.appendAudit(id, "tool_call", { stage: "publish", name: "git.commit", commit, files: impl.files.map((f) => f.path) });
+      await git.pushBranch("origin", impl.branch);
+      await store.appendAudit(id, "tool_call", { stage: "publish", name: "git.push", remote: "origin", branch: impl.branch });
+
+      const github = parseGitHubRemote(remoteUrl);
+      return {
+        pullRequest: {
+          remote: github ? `github.com/${github.owner}/${github.repo}` : "origin",
+          branch: impl.branch,
+          commit,
+          compareUrl: github ? compareUrl(github, impl.baseBranch, impl.branch, title, body) : null,
+          pushedAt: new Date().toISOString(),
+        },
+      };
+    });
   }
 
   /**
@@ -309,4 +351,18 @@ async function assertUntouched(run: RunRecord): Promise<void> {
     if (err instanceof GitError) throw changed; // e.g. a file or the branch was deleted
     throw err;
   }
+}
+
+/** PR description built from recorded facts only (like the report): nothing here is new AI output. */
+function pullRequestBody(run: RunRecord): string {
+  const lines = [`Made with AI Codebase Navigator, run ${run.id.slice(0, 8)} (${run.mode === "claude" ? run.model ?? "Claude" : "demo, scripted"}).`, ""];
+  if (run.plan) lines.push("## Summary", cleanText(run.plan.summary), "");
+  lines.push("## Tests");
+  for (const r of run.verification ?? []) lines.push(`- \`${r.display}\`: ${r.timedOut ? "timed out" : r.exitCode === 0 ? "passed" : `failed (exit ${r.exitCode})`}`);
+  if ((run.verification ?? []).length === 0) lines.push("- No verification commands ran.");
+  if (run.review) lines.push("", `## AI review: ${run.review.verdict.replace("_", " ")}`, cleanText(run.review.summary));
+  const open = [...(run.attention ?? []).map((a) => `Accepted as is by the developer: ${a}`), ...(run.review?.unresolved ?? [])];
+  if (open.length > 0) lines.push("", "## Unresolved", ...open.map((u) => `- ${cleanText(u)}`));
+  lines.push("", "The plan was approved by a developer before any file was changed.");
+  return lines.join("\n");
 }

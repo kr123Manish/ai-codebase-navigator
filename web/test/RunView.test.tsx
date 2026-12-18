@@ -105,6 +105,32 @@ describe("RunView: decision after a flagged review", () => {
   });
 });
 
+describe("RunView: pull request", () => {
+  const done = (extra = {}) =>
+    makeRun("COMPLETED", {
+      implementation: { branch: "navigator/1111", baseBranch: "main", files: [{ path: "src/router.js", created: false }], notes: "", diff: "", diffStat: "" },
+      ...extra,
+    });
+
+  it("pushes only when the developer clicks, then links to GitHub's page", async () => {
+    const pullRequest = { remote: "github.com/o/r", branch: "navigator/1111", commit: "abcdef123", compareUrl: "https://github.com/o/r/compare/main...navigator%2F1111?expand=1", pushedAt: "" };
+    const calls = mockApi(({ method }) => ({ body: method === "POST" ? done({ pullRequest }) : done() }));
+    render(<RunView id={ID} onChange={noop} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Commit and push" }));
+    const link = (await screen.findByRole("link", { name: /pull request page/ })) as HTMLAnchorElement;
+    expect(link.href).toBe(pullRequest.compareUrl);
+    expect(link.rel).toBe("noopener noreferrer");
+    expect(calls.filter((c) => c.method === "POST").map((c) => c.path)).toEqual([`/api/runs/${ID}/publish`]);
+  });
+
+  it("shows git's error when the push fails", async () => {
+    mockApi(({ method }) => (method === "POST" ? { status: 502, body: { error: "git push failed: permission denied" } } : { body: done() }));
+    render(<RunView id={ID} onChange={noop} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Commit and push" }));
+    expect(await screen.findByText(/permission denied/)).toBeTruthy();
+  });
+});
+
 describe("RunView: time and cost", () => {
   const stage = { calls: 2, inputTokens: 12_000, outputTokens: 900, durationMs: 4200, costUsd: 0.07 };
   const usage = { stages: [{ stage: "explore", ...stage }], total: stage };

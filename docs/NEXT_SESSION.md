@@ -2,7 +2,7 @@
 
 _Updated: 2026-12-17 ~23:30 IST (Session 3)_
 
-1. **Accomplished:** Session 3 added the repair round (D-011), UI tests, CI and cost display (D-012), and fixed the run store `EPERM` bug that could freeze a run (D-010). Committed and pushed to `develop`. Before that: M0–M4 working end to end in demo mode. M3: edit applier, git helper, implement/verify/review/
+1. **Accomplished:** Session 4 added Commit and push for pull requests (D-013). Session 3 added the repair round (D-011), UI tests, CI and cost display (D-012), and fixed the run store `EPERM` bug that could freeze a run (D-010). Committed and pushed to `develop`. Before that: M0–M4 working end to end in demo mode. M3: edit applier, git helper, implement/verify/review/
    report stages, orchestrator, REST API. M4: React UI. Sample repo + ticket INV-42. README. D-008, D-009.
 2. **Current stage:** M5 (demo + submission). Live Claude run still not done (no credentials).
 3. **Last completed step:** full demo flow driven through the live server API: COMPLETED, tests exit 0, review looks_good.

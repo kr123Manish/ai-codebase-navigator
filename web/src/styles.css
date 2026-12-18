@@ -101,3 +101,5 @@ pre { margin: 0.5rem 0 0; overflow-x: auto; }
 .diff .meta { color: #cbd5e1; font-weight: 600; }
 .audit td { padding: 0.25rem 0.4rem; }
 .audit code { white-space: pre-wrap; word-break: break-word; }
+a.button { display: inline-block; text-decoration: none; border-radius: 8px; padding: 0.5rem 1rem; }
+a.button.primary { background: var(--accent); color: #fff; font-weight: 600; }

@@ -3,8 +3,9 @@ import { z } from "zod";
 import { setupDemoRepo } from "../demo/demoRepo.js";
 import { summariseUsage } from "../llm/usageSummary.js";
 import { CorruptRunError, InvalidRunIdError, RUN_MODES, RunNotFoundError, type RunRecord, type RunStore } from "../store/runStore.js";
+import { GitError } from "../tools/git.js";
 import { WorkspaceViolationError } from "../tools/workspaceGuard.js";
-import { Orchestrator, WorkspaceError } from "../workflow/orchestrator.js";
+import { Orchestrator, PublishError, WorkspaceError } from "../workflow/orchestrator.js";
 import { IllegalTransitionError, allowedEvents } from "../workflow/stateMachine.js";
 
 export interface ApiDeps {
@@ -73,6 +74,10 @@ export function createApiRouter(deps: ApiDeps): Router {
     res.json(view(await orchestrator.requestRepair(req.params.id, feedback)));
   });
 
+  router.post("/runs/:id/publish", async (req, res) => {
+    res.json(view(await orchestrator.publish(req.params.id)));
+  });
+
   router.get("/runs/:id/usage", async (req, res) => {
     res.json(summariseUsage(await store.readAudit(req.params.id)));
   });
@@ -115,6 +120,11 @@ export const apiErrorHandler: ErrorRequestHandler = (err: unknown, _req, res, _n
     res.status(404).json({ error: err.message });
   } else if (err instanceof IllegalTransitionError) {
     res.status(409).json({ error: err.message });
+  } else if (err instanceof PublishError) {
+    res.status(409).json({ error: err.message });
+  } else if (err instanceof GitError) {
+    // Usually a push problem (no access, no network, rejected). git's own message helps the developer most.
+    res.status(502).json({ error: `git ${err.args.at(0) ?? ""} failed: ${err.stderr.trim().slice(0, 500) || "no details"}` });
   } else if (err instanceof WorkspaceError || err instanceof WorkspaceViolationError) {
     res.status(400).json({ error: err.message });
   } else if (err instanceof CorruptRunError) {

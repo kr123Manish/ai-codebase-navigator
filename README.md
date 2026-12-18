@@ -19,6 +19,10 @@ npm start            # builds, then serves UI + API on http://127.0.0.1:3001
 
 Open http://127.0.0.1:3001 → **Load demo repo + ticket** → **Start** → review the plan → **Approve**.
 
+To work on your own project, clone it first and enter its **local folder** (for example `C:\repos\my-api`), not its
+GitHub link. When a run is finished, **Commit and push** commits the changed files, pushes the branch to `origin` with
+your own git login, and opens GitHub's pull request page with the title and description filled in. You click Create.
+
 Pick **"Demo where the first attempt fails its tests"** to see what happens when the AI gets it wrong.
 
 Development (hot reload): `npm run dev:server` and `npm run dev:web` in two terminals, then open http://localhost:5173.
@@ -38,6 +42,7 @@ Development (hot reload): `npm run dev:server` and `npm run dev:web` in two term
 | Workflow state and the approval gate (`workflow/stateMachine.ts`) | What to read while exploring |
 | Which paths can be read (`tools/workspaceGuard.ts`: no `..`, no symlink escapes, no `.env`/`.git`/keys) | The plan: files, approach, assumptions, open questions |
 | Plan validity (`stages/planValidator.ts`: files exist, inside repo, commands allowlisted) | The code edits (as data) |
+| Pushing: only when you click, only the changed files, never to the base branch; you create the PR yourself (`workflow/orchestrator.ts` `publish`) | |
 | Write scope = files in the approved plan (`tools/editApplier.ts`, all-or-nothing) | The review |
 | Whether a change is good enough to finish (`workflow/attention.ts`: failed tests always go to you, whatever the AI reviewer says) | |
 | Which commands run (`tools/commandRunner.ts`: allowlist, no shell, secrets stripped from env, timeout) | |

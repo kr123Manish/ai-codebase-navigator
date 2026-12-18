@@ -183,3 +183,19 @@ towards making tests pass at any price.
 - GitHub Actions runs typecheck, tests and build on Windows and Linux. No API key is used.
 - `\\` in requested paths is treated as a separator on every system, so the path guard behaves the same everywhere.
 - Cost per stage is estimated from list prices in `llm/usageSummary.ts`. Unknown models show "unknown", never $0.
+
+---
+
+## D-013 — Pull requests: the developer clicks, GitHub creates
+**Status:** ACCEPTED by user (2026-12-18). The user chose to clone repositories themselves, so cloning from URLs stays
+out of scope.
+
+**Decision:** a finished run shows **Commit and push**. Only when clicked, code (not the AI) commits exactly the files
+the run changed on the run's own branch, after checking they still match what was tested and reviewed. It pushes that
+branch to `origin` with the developer's normal git login, and links to GitHub's "Open a pull request" page, filled from
+the ticket and the recorded results. The developer clicks Create there.
+- The app holds no GitHub token, and a person presses the last button: the third human checkpoint.
+- Hooks stay off for commit and push (D-009). Commits use the developer's git identity.
+- Other git hosts: the branch is pushed, and the developer opens the PR there.
+
+**Alternative rejected for now:** creating the PR through the GitHub API, which needs a token stored in the app.

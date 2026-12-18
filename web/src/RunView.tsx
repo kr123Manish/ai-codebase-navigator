@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ApiError, api, type AuditEntry, type CommandResult, type Plan, type Review, type Run, type State } from "./api.js";
 import { DecisionPanel } from "./DecisionPanel.js";
+import { PublishPanel } from "./PublishPanel.js";
 import { UsageSection } from "./UsageSection.js";
 import { StateBadge } from "./StateBadge.js";
 
@@ -84,6 +85,7 @@ export function RunView({ id, onChange }: { id: string; onChange: () => void }) 
 
       {run.workflow.state === "AWAITING_APPROVAL" && <ApprovalPanel run={run} onDone={refresh} />}
       {run.workflow.state === "AWAITING_DECISION" && <DecisionPanel run={run} onDone={refresh} />}
+      {run.workflow.state === "COMPLETED" && run.implementation && <PublishPanel run={run} onDone={refresh} />}
       {run.workflow.state === "COMPLETED" && run.attention && (
         <p className="warning">You accepted this change as is: {run.attention.join(" ")}</p>
       )}
@@ -92,7 +94,10 @@ export function RunView({ id, onChange }: { id: string; onChange: () => void }) 
       {run.implementation && (
         <section className="card">
           <h3>Change on branch <code>{run.implementation.branch}</code></h3>
-          <p className="small muted">Uncommitted, based on <code>{run.implementation.baseBranch}</code>. {run.implementation.notes}</p>
+          <p className="small muted">
+            {run.pullRequest ? `Committed as ${run.pullRequest.commit.slice(0, 8)} and pushed` : "Uncommitted"}, based on{" "}
+            <code>{run.implementation.baseBranch}</code>. {run.implementation.notes}
+          </p>
           <Diff diff={run.implementation.diff} />
         </section>
       )}

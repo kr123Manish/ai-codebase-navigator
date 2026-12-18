@@ -133,3 +133,13 @@ propose the first milestone. Explicitly: do not implement features yet.
   there and was fixed; one test wrongly assumed that upper and lower case never matter.
 - **Mistake:** the AI's browser test used the same demo folder as the app I had open, and made my own run fail
   ("workspace changed since the run started"). The safety check did its job. Later tests used separate folders.
+
+### Session 4 (2026-12-18 morning): from branch to pull request (my request: "read from git, make the changes and raise a PR")
+- The AI proposed the design first: cloning only from GitHub, pushing only when I click, and me creating the PR on
+  GitHub's page so the app needs no token. I chose to clone repositories myself, so it built only the PR step.
+- **Its own test design was wrong first time:** one test pushed to a real `github.com` address, which uses the network
+  and could reach my stored GitHub login. It noticed this after the tests passed and changed the test to push to a
+  local repository that only looks like GitHub.
+- Checked with real git: only the changed files are committed (an unrelated file of mine stayed untouched), a second
+  push is refused, and nothing is committed if I edited the files after the review. A browser run ended with GitHub's
+  pull request link.

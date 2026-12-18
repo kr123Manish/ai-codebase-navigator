@@ -52,6 +52,8 @@ Next: M5 (commit, live run, write-up, recording).
 - [x] UI: polling continues after decisions and reconnects; diff shows every line; time and estimated cost per stage
 - [x] UI tests, CI workflow for Windows and Linux, README section on production changes (D-012).
 
+- [x] Commit and push for a pull request, after a click; PR created on GitHub's page (D-013)
+
 ## Environment (verified 2026-12-16)
 | Item | Value |
 |---|---|
@@ -99,7 +101,10 @@ express 5.3.0, zod 4.6.7, tsx 4.23.16, @types/express 5.0.6, react / react-dom 1
 | Session 3, part 2: scripted click-through in headless Edge | reject, approve, failed attempt, repair, completed; 69 of 69 diff lines visible; no console errors |
 | Session 3, part 2: final run on Windows | server **184 passed, 3 skipped**; web **9 passed**; typecheck and build OK |
 | Session 3, part 2: final run on Linux | server **186 passed, 1 skipped**; web **9 passed**; typecheck and build OK |
-| GitHub Actions CI | **not run yet** (needs a push) |
+| Session 4: final run on Windows | server **203 passed, 3 skipped**; web **11 passed**; typecheck and build OK |
+| Session 4: final run on Linux | server **205 passed, 1 skipped**; web **11 passed**; typecheck and build OK |
+| Session 4: browser run to the PR step (local stand-in remote) | pushed; PR link shown; no console errors |
+| GitHub Actions CI | green on Windows and Linux for `165f4c8` |
 
 ## Known issues / risks
 1. ~~Path contains `&`~~ — resolved: folder is now `ai-codebase-navigator`. The remaining space in the user

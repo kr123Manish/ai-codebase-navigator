@@ -71,6 +71,7 @@ export interface Run {
   implementation?: Implementation;
   verification?: CommandResult[];
   review?: Review;
+  pullRequest?: { remote: string; branch: string; commit: string; compareUrl: string | null; pushedAt: string };
   /** Why the run stopped for the developer's decision after review. */
   attention?: string[];
   previousAttempts?: {
@@ -145,6 +146,7 @@ export const api = {
   getUsage: (id: string) => request<UsageSummary>(`/api/runs/${id}/usage`),
   accept: (id: string) => request<Run>(`/api/runs/${id}/accept`, json({})),
   repair: (id: string, feedback: string) => request<Run>(`/api/runs/${id}/repair`, json({ feedback })),
+  publish: (id: string) => request<Run>(`/api/runs/${id}/publish`, json({})),
   createRun: (body: { ticket: string; workspaceRoot: string; mode: Mode }) => request<Run>("/api/runs", json(body)),
   approve: (id: string) => request<Run>(`/api/runs/${id}/approve`, json({})),
   reject: (id: string, feedback: string) => request<Run>(`/api/runs/${id}/reject`, json({ feedback })),

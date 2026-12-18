@@ -74,6 +74,29 @@ export class Git {
     return { diff, stat };
   }
 
+  /** URL of a remote, or null if it does not exist. */
+  async remoteUrl(name: string): Promise<string | null> {
+    const r = await this.run(["remote", "get-url", name], true);
+    return r.code === 0 ? r.stdout.trim() : null;
+  }
+
+  /**
+   * Commits exactly these files. Uses the developer's git identity; the tool's own name only if none is set.
+   * Hooks stay disabled, as for every call (D-009).
+   */
+  async commitFiles(paths: readonly string[], message: string): Promise<string> {
+    const hasIdentity = (await this.run(["config", "user.email"], true)).stdout.trim() !== "";
+    await this.run(["--literal-pathspecs", "add", "--", ...paths]);
+    await this.run([...(hasIdentity ? [] : IDENTITY), "commit", "--file=-", "--", ...paths], false, message);
+    return this.headCommit();
+  }
+
+  /** Pushes one branch to a remote, using the developer's normal git credentials. */
+  async pushBranch(remote: string, branch: string): Promise<void> {
+    if (!/^[\w./-]+$/.test(branch) || branch.includes("..")) throw new Error(`unsafe branch name: ${branch}`);
+    await this.run(["push", "--set-upstream", remote, `refs/heads/${branch}:refs/heads/${branch}`], false, undefined, 120_000);
+  }
+
   /** Used only to build the demo repository. */
   async initWithCommit(message: string): Promise<void> {
     await this.run(["init", "-b", "main"]);
@@ -81,7 +104,12 @@ export class Git {
     await this.run([...IDENTITY, "commit", "-m", message]);
   }
 
-  private run(args: string[], allowFail = false): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  private run(
+    args: string[],
+    allowFail = false,
+    stdin?: string,
+    timeoutMs?: number,
+  ): Promise<{ code: number | null; stdout: string; stderr: string }> {
     const fullArgs = [...this.safety, ...args];
     return new Promise((resolve, reject) => {
       const child = spawn("git", fullArgs, {
@@ -89,8 +117,10 @@ export class Git {
         shell: false,
         windowsHide: true,
         env: { ...scrubEnv(process.env), GIT_TERMINAL_PROMPT: "0" },
-        stdio: ["ignore", "pipe", "pipe"],
+        stdio: ["pipe", "pipe", "pipe"],
+        ...(timeoutMs === undefined ? {} : { timeout: timeoutMs }),
       });
+      child.stdin.end(stdin ?? ""); // closed at once when unused, so git never waits for input
       const out: Buffer[] = [];
       const err: Buffer[] = [];
       child.stdout.on("data", (c: Buffer) => out.push(c));

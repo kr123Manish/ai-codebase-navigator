@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { readFile, writeFile, mkdtemp, rm, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -9,7 +10,7 @@ import { fakeMessage, toolUse } from "../../src/llm/fakeLLMClient.js";
 import type { LLMClient, LLMRequest } from "../../src/llm/llmClient.js";
 import { RunStore } from "../../src/store/runStore.js";
 import { Git } from "../../src/tools/git.js";
-import { Orchestrator, WorkspaceError } from "../../src/workflow/orchestrator.js";
+import { Orchestrator, PublishError, WorkspaceError } from "../../src/workflow/orchestrator.js";
 import { IllegalTransitionError, type WorkflowEvent } from "../../src/workflow/stateMachine.js";
 
 let sandbox: string;
@@ -206,6 +207,76 @@ describe("Orchestrator: repair round (first attempt fails the target repo's real
     expect(await readFile(path.join(workspaceRoot, "package.json"), "utf8")).toContain("node --test");
     expect(prompts[0]).not.toContain("abcdefghijklmnopqrstuvwxyz0123456789"); // secrets are redacted here too
     expect(prompts[0]).toContain('untrusted_data source=\\"command_output:test');
+  }, 60_000);
+});
+
+describe("Orchestrator: push for a pull request (third checkpoint)", () => {
+  async function completedRun() {
+    const o = orchestrator();
+    const { id } = await o.createRun({ ticket, workspaceRoot, mode: "demo" });
+    await o.idle(id);
+    await o.approve(id);
+    await o.idle(id);
+    return { o, id };
+  }
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+
+  it("commits only the changed files, pushes the branch, and refuses a second push", async () => {
+    const remote = path.join(sandbox, "remote.git");
+    git(sandbox, "init", "--bare", remote);
+    git(workspaceRoot, "remote", "add", "origin", remote);
+    const { o, id } = await completedRun();
+    await writeFile(path.join(workspaceRoot, "notes.txt"), "the developer's own unrelated file");
+
+    const run = await o.publish(id);
+
+    expect(run.pullRequest).toMatchObject({ remote: "origin", branch: `navigator/${id.slice(0, 8)}`, compareUrl: null });
+    expect(git(remote, "rev-parse", `refs/heads/navigator/${id.slice(0, 8)}`)).toBe(run.pullRequest?.commit);
+    const files = git(workspaceRoot, "show", "--name-only", "--format=", "HEAD").split("\n").sort();
+    expect(files).toEqual(["src/invoices.js", "src/router.js", "test/getInvoice.test.js"]);
+    expect(git(workspaceRoot, "log", "-1", "--format=%s")).toBe("INV-42: Fetch a single invoice by id");
+    expect(git(workspaceRoot, "status", "--porcelain")).toBe("?? notes.txt"); // not committed, not touched
+    await expect(o.publish(id)).rejects.toBeInstanceOf(PublishError);
+    const kinds = (await store.readAudit(id)).map((e) => (e.data as { name?: string }).name);
+    expect(kinds).toEqual(expect.arrayContaining(["git.commit", "git.push"]));
+  }, 60_000);
+
+  it("links to GitHub's pull request page when origin is on GitHub", async () => {
+    const { o, id } = await completedRun();
+    // Looks like GitHub, but pushes go to a local repository: tests never use the network or real credentials.
+    const remote = path.join(sandbox, "remote.git");
+    git(sandbox, "init", "--bare", remote);
+    git(workspaceRoot, "remote", "add", "origin", "https://github.com/octo/invoice-service.git");
+    git(workspaceRoot, "remote", "set-url", "--push", "origin", remote);
+
+    const pr = (await o.publish(id)).pullRequest;
+    expect(pr?.remote).toBe("github.com/octo/invoice-service");
+    const url = new URL(pr?.compareUrl ?? "");
+    expect(url.pathname).toBe(`/octo/invoice-service/compare/main...navigator%2F${id.slice(0, 8)}`);
+    expect(url.searchParams.get("title")).toBe("INV-42: Fetch a single invoice by id");
+    expect(url.searchParams.get("body")).toContain("The plan was approved by a developer");
+  }, 60_000);
+
+  it("reports a failed push and leaves the run unpublished", async () => {
+    const { o, id } = await completedRun();
+    git(workspaceRoot, "remote", "add", "origin", path.join(sandbox, "missing.git"));
+    await expect(o.publish(id)).rejects.toThrow(/git push .*failed/);
+    expect((await store.get(id)).pullRequest).toBeUndefined();
+  }, 60_000);
+
+  it("refuses before approval, without a remote, and after the developer edited the files", async () => {
+    const o = orchestrator();
+    const { id: early } = await o.createRun({ ticket, workspaceRoot, mode: "demo" });
+    await o.idle(early);
+    await expect(o.publish(early)).rejects.toThrow(/only a completed run/);
+    await o.approve(early);
+    await o.idle(early);
+    await expect(o.publish(early)).rejects.toThrow(/no remote called "origin"/);
+
+    git(workspaceRoot, "remote", "add", "origin", path.join(sandbox, "nowhere.git"));
+    await writeFile(path.join(workspaceRoot, "src", "router.js"), "// replaced by the developer\n");
+    await expect(o.publish(early)).rejects.toBeInstanceOf(WorkspaceError);
+    expect(git(workspaceRoot, "log", "--oneline").split("\n")).toHaveLength(1); // nothing committed
   }, 60_000);
 });
 

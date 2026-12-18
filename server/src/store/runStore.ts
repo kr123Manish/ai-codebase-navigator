@@ -82,6 +82,17 @@ export const RunRecordSchema = z.object({
   implementation: ImplementationSchema.optional(),
   verification: z.array(CommandResultSchema).optional(),
   review: ReviewSchema.optional(),
+  /** Set once the change was committed and pushed for a pull request (D-013). */
+  pullRequest: z
+    .object({
+      remote: z.string(),
+      branch: z.string(),
+      commit: z.string(),
+      /** GitHub's "Open a pull request" page; null when the remote is not on GitHub. */
+      compareUrl: z.string().nullable(),
+      pushedAt: z.string(),
+    })
+    .optional(),
   /** Why the run stopped for a decision after review; set by code, not by the LLM. */
   attention: z.array(z.string()).optional(),
   /** Attempts replaced by a repair round, kept so the first failure stays visible. */
@@ -102,6 +113,7 @@ export type RunPatch = Partial<
     | "review"
     | "attention"
     | "previousAttempts"
+    | "pullRequest"
     | "report"
     | "model"
   >
@@ -285,6 +297,16 @@ export class RunStore {
     return this.withLock(id, async () => {
       const run = await this.readRun(id);
       const updated: RunRecord = { ...run, ...patch, updatedAt: this.timestamp() };
+      await this.writeRun(updated);
+      return updated;
+    });
+  }
+
+  /** Runs `fn` with the current run under the run's lock and saves the patch it returns. */
+  async withRunLock(id: string, fn: (run: RunRecord) => Promise<RunPatch>): Promise<RunRecord> {
+    return this.withLock(id, async () => {
+      const run = await this.readRun(id);
+      const updated: RunRecord = { ...run, ...(await fn(run)), updatedAt: this.timestamp() };
       await this.writeRun(updated);
       return updated;
     });
