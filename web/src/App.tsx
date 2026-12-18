@@ -9,7 +9,8 @@ export function App() {
   const [model, setModel] = useState("");
 
   const refreshRuns = useCallback(() => {
-    api.listRuns().then(setRuns).catch(() => setRuns([]));
+    // Keep the last list if the server is briefly unreachable.
+    api.listRuns().then(setRuns).catch(() => undefined);
   }, []);
 
   useEffect(() => {
@@ -33,7 +34,7 @@ export function App() {
               <button className={`run-item ${selected === r.id ? "active" : ""}`} onClick={() => setSelected(r.id)}>
                 <span className="run-title">{r.title || r.id.slice(0, 8)}</span>
                 <span className="run-meta">
-                  <StateBadge state={r.state} /> {r.mode === "demo" && <span className="tag">demo</span>}
+                  <StateBadge state={r.state} /> {r.mode !== "claude" && <span className="tag">demo</span>}
                 </span>
               </button>
             </li>
@@ -42,7 +43,7 @@ export function App() {
       </aside>
       <main className="main">
         {selected ? (
-          <RunView id={selected} onChange={refreshRuns} />
+          <RunView key={selected} id={selected} onChange={refreshRuns} />
         ) : (
           <NewRunForm
             model={model}
@@ -71,7 +72,7 @@ function NewRunForm({ model, onCreated }: { model: string; onCreated: (id: strin
       const demo = await api.setupDemo();
       setTicket(demo.ticket);
       setWorkspaceRoot(demo.workspaceRoot);
-      setMode("demo");
+      setMode((m) => (m === "claude" ? "demo" : m));
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -120,6 +121,10 @@ function NewRunForm({ model, onCreated }: { model: string; onCreated: (id: strin
         <label className="radio">
           <input type="radio" checked={mode === "demo"} onChange={() => setMode("demo")} /> Demo (scripted, no AI, works only
           with the demo repo)
+        </label>
+        <label className="radio">
+          <input type="radio" checked={mode === "demo_repair"} onChange={() => setMode("demo_repair")} /> Demo where the first
+          attempt fails its tests (scripted, no AI), so you decide what happens next
         </label>
         <label className="radio">
           <input type="radio" checked={mode === "claude"} onChange={() => setMode("claude")} /> Claude API ({model || "…"}),

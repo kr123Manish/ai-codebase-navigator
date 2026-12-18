@@ -47,6 +47,8 @@ web (React/Vite)  ──REST──▶  server (Express)
 ```
 CREATED → EXPLORING → PLAN_READY → AWAITING_APPROVAL ─┬─ approve → IMPLEMENTING → VERIFYING → REVIEWING → COMPLETED
                                                       └─ reject(feedback) → EXPLORING (bounded re-plans)
+REVIEWING → AWAITING_DECISION (failed tests or review problems, D-011) ─┬─ accept as is → COMPLETED
+                                                                       └─ request repair (once) → IMPLEMENTING
 any stage error → FAILED          (illegal transitions throw; every transition audited)
 ```
 

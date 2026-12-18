@@ -59,7 +59,8 @@ describe("validatePlan", () => {
       validPlan({
         changes: [
           { path: "src/app.ts", action: "modify", description: "a" },
-          { path: "./SRC/app.ts", action: "modify", description: "b" },
+          // Also differs in case on Windows, where that is the same file. On Linux it would be another file.
+          { path: process.platform === "win32" ? ".\\SRC\\app.ts" : ".\\src\\app.ts", action: "modify", description: "b" },
         ],
       }),
     );

@@ -1,7 +1,8 @@
 import { Router, type ErrorRequestHandler, type RequestHandler } from "express";
 import { z } from "zod";
 import { setupDemoRepo } from "../demo/demoRepo.js";
-import { CorruptRunError, InvalidRunIdError, RUN_MODES, RunNotFoundError, type RunStore } from "../store/runStore.js";
+import { summariseUsage } from "../llm/usageSummary.js";
+import { CorruptRunError, InvalidRunIdError, RUN_MODES, RunNotFoundError, type RunRecord, type RunStore } from "../store/runStore.js";
 import { WorkspaceViolationError } from "../tools/workspaceGuard.js";
 import { Orchestrator, WorkspaceError } from "../workflow/orchestrator.js";
 import { IllegalTransitionError, allowedEvents } from "../workflow/stateMachine.js";
@@ -20,6 +21,8 @@ const CreateRunBody = z.strictObject({
   mode: z.enum(RUN_MODES),
 });
 const RejectBody = z.strictObject({ feedback: z.string().trim().min(3, "feedback is required").max(5_000) });
+
+const RepairBody = z.strictObject({ feedback: z.string().trim().max(5_000).default("") });
 
 export function createApiRouter(deps: ApiDeps): Router {
   const { store, orchestrator } = deps;
@@ -61,11 +64,24 @@ export function createApiRouter(deps: ApiDeps): Router {
     res.json(view(await orchestrator.reject(req.params.id, feedback)));
   });
 
+  router.post("/runs/:id/accept", async (req, res) => {
+    res.json(view(await orchestrator.acceptAsIs(req.params.id)));
+  });
+
+  router.post("/runs/:id/repair", async (req, res) => {
+    const { feedback } = RepairBody.parse(req.body ?? {});
+    res.json(view(await orchestrator.requestRepair(req.params.id, feedback)));
+  });
+
+  router.get("/runs/:id/usage", async (req, res) => {
+    res.json(summariseUsage(await store.readAudit(req.params.id)));
+  });
+
   return router;
 }
 
-function view<T extends { workflow: { state: Parameters<typeof allowedEvents>[0] } }>(run: T) {
-  return { ...run, allowedEvents: allowedEvents(run.workflow.state) };
+function view(run: RunRecord) {
+  return { ...run, allowedEvents: allowedEvents(run.workflow.state, run.workflow.repairCount) };
 }
 
 function firstLine(s: string): string {

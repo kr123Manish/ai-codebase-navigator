@@ -27,7 +27,7 @@ table { width: 100%; border-collapse: collapse; margin: 0.5rem 0; }
 td, th { text-align: left; vertical-align: top; padding: 0.4rem 0.5rem; border-bottom: 1px solid var(--border); }
 th { font-size: 0.8rem; color: var(--muted); }
 
-.layout { display: grid; grid-template-columns: 290px 1fr; min-height: 100vh; }
+.layout { display: grid; grid-template-columns: 290px minmax(0, 1fr); min-height: 100vh; }
 .sidebar { background: #fff; border-right: 1px solid var(--border); padding: 1.2rem; position: sticky; top: 0; height: 100vh; overflow-y: auto; }
 .sidebar-heading { font-size: 0.8rem; text-transform: uppercase; color: var(--muted); margin: 1.4rem 0 0.5rem; }
 .main { padding: 1.5rem 2rem; max-width: 1100px; }
@@ -60,11 +60,14 @@ button.wide { width: 100%; margin-top: 0.8rem; }
 .actions { display: flex; gap: 0.5rem; margin: 0.6rem 0 1rem; }
 
 .callout { background: #eef2ff; border: 1px solid #c7d2fe; border-radius: 8px; padding: 0.8rem 1rem; font-size: 0.9rem; display: flex; flex-direction: column; gap: 0.6rem; }
+.warning { color: #8a5a00; background: #fff9db; border: 1px solid #ffe066; border-radius: 8px; padding: 0.6rem 0.8rem; }
+.numbers td:not(:first-child), .numbers th:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
+.numbers .total td { font-weight: 600; border-bottom: none; }
 .error { color: var(--bad); background: #fff5f5; border: 1px solid #ffc9c9; border-radius: 8px; padding: 0.6rem 0.8rem; white-space: pre-wrap; }
 .progress { color: var(--accent); font-weight: 600; }
 
 .badge { display: inline-block; font-size: 0.75rem; font-weight: 600; padding: 0.1rem 0.5rem; border-radius: 999px; background: #e9ecef; color: #495057; white-space: nowrap; }
-.badge-awaiting_approval { background: #fff3bf; color: #8a5a00; }
+.badge-awaiting_approval, .badge-awaiting_decision { background: #fff3bf; color: #8a5a00; }
 .badge-completed { background: #d3f9d8; color: var(--ok); }
 .badge-failed { background: #ffe3e3; color: var(--bad); }
 .badge-exploring, .badge-implementing, .badge-verifying, .badge-reviewing, .badge-created, .badge-plan_ready { background: #dbe4ff; color: var(--accent); }
@@ -89,8 +92,11 @@ button.wide { width: 100%; margin-top: 0.8rem; }
 pre { margin: 0.5rem 0 0; overflow-x: auto; }
 .report, .output { background: #f8f9fa; border: 1px solid var(--border); border-radius: 8px; padding: 0.8rem; font-size: 0.8rem; white-space: pre-wrap; max-height: 480px; overflow-y: auto; }
 .diff { background: #0f172a; color: #e2e8f0; border-radius: 8px; padding: 0.8rem; font-size: 0.8rem; line-height: 1.45; max-height: 600px; overflow: auto; }
-.diff .add { color: #86efac; background: rgba(34, 197, 94, 0.12); display: inline-block; width: 100%; }
-.diff .del { color: #fca5a5; background: rgba(239, 68, 68, 0.12); display: inline-block; width: 100%; }
+/* One block per line, as wide as the longest line, so the background colour covers it when scrolling. */
+.diff code { display: block; width: max-content; min-width: 100%; font-size: inherit; }
+.diff span { display: block; min-height: 1.45em; }
+.diff .add { color: #86efac; background: rgba(34, 197, 94, 0.12); }
+.diff .del { color: #fca5a5; background: rgba(239, 68, 68, 0.12); }
 .diff .hunk { color: #93c5fd; }
 .diff .meta { color: #cbd5e1; font-weight: 600; }
 .audit td { padding: 0.25rem 0.4rem; }

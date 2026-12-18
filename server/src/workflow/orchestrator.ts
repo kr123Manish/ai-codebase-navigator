@@ -9,8 +9,10 @@ import type { AuditFn } from "../stages/toolLoop.js";
 import type { RunMode, RunRecord, RunStore } from "../store/runStore.js";
 import { CommandRunner, type CommandSpec } from "../tools/commandRunner.js";
 import { FsTools } from "../tools/fsTools.js";
-import { Git } from "../tools/git.js";
+import { Git, GitError } from "../tools/git.js";
 import { WorkspaceGuard } from "../tools/workspaceGuard.js";
+import { attentionReasons } from "./attention.js";
+import { TERMINAL_STATES, WAITING_STATES } from "./stateMachine.js";
 
 export class WorkspaceError extends Error {
   override readonly name = "WorkspaceError";
@@ -60,6 +62,44 @@ export class Orchestrator {
     const run = await this.deps.store.applyEvent(id, { type: "reject", feedback });
     this.background(id, () => this.explore(id));
     return run;
+  }
+
+  /** The developer keeps the change despite the problems; the report records that. */
+  async acceptAsIs(id: string): Promise<RunRecord> {
+    await this.deps.store.applyEvent(id, { type: "accept_as_is" });
+    return this.writeReport(id);
+  }
+
+  /** The developer asks for one repair round. Refused if the files changed since the review. */
+  async requestRepair(id: string, feedback: string): Promise<RunRecord> {
+    const { store } = this.deps;
+    const before = await store.get(id);
+    // In any other state, skip the file check and let the state machine refuse the event.
+    if (before.workflow.state === "AWAITING_DECISION") await assertUntouched(before);
+    const run = await store.applyEvent(id, { type: "request_repair", feedback });
+    this.background(id, () => this.repair(id, feedback));
+    return run;
+  }
+
+  /**
+   * Call once at startup, before accepting requests. Stages live in memory, so a run that was mid-stage when the
+   * server stopped can never continue; mark it FAILED instead of showing it as active forever. Runs waiting for
+   * the developer are untouched: they can still be decided. Returns the ids that were marked.
+   */
+  async failInterruptedRuns(): Promise<string[]> {
+    const failed: string[] = [];
+    for (const { id, workflow } of await this.deps.store.list()) {
+      if (TERMINAL_STATES.has(workflow.state) || WAITING_STATES.has(workflow.state)) continue;
+      const error = `Interrupted: the server stopped while this run was in ${workflow.state}. Start a new run.`;
+      try {
+        await this.deps.store.patch(id, { progress: "Failed" });
+        await this.deps.store.applyEvent(id, { type: "fail", error });
+        failed.push(id);
+      } catch (err) {
+        console.error(`run ${id}: could not be marked as interrupted:`, err);
+      }
+    }
+    return failed;
   }
 
   /** Resolves when the run's current background stage has finished (used by tests and graceful shutdown). */
@@ -112,7 +152,7 @@ export class Orchestrator {
     // 2. Implement (writes only approved files).
     await store.patch(id, { progress: `Implementing on branch ${branch}…` });
     const implemented = await implementPlan({ llm, fs: new FsTools(guard), guard, ticket: run.ticket, plan, audit });
-    const { diff, stat: diffStat } = await git.diffAgainstHead();
+    const { diff, stat: diffStat } = await git.diffAgainstHead(implemented.files.map((f) => f.path));
     await store.patch(id, {
       implementation: {
         branch,
@@ -126,6 +166,60 @@ export class Orchestrator {
       },
     });
     await store.applyEvent(id, { type: "implemented" });
+    await this.verifyAndReview(id, guard);
+  }
+
+  /** Second attempt on the same branch, with the same write scope, followed by the same tests and a fresh review. */
+  private async repair(id: string, feedback: string): Promise<void> {
+    const { store } = this.deps;
+    const run = await store.get(id);
+    const { plan, implementation: first, verification, review } = run;
+    if (!plan || !first || !verification || !review) throw new Error("repair requested for a run without a first attempt");
+    await store.patch(id, {
+      progress: `Repairing on branch ${first.branch}…`,
+      previousAttempts: [
+        ...(run.previousAttempts ?? []),
+        { implementation: first, verification, review, attention: run.attention ?? [], feedback },
+      ],
+      verification: undefined,
+      review: undefined,
+      attention: undefined,
+    });
+
+    const guard = await WorkspaceGuard.create(run.workspaceRoot);
+    const repaired = await implementPlan({
+      llm: this.deps.llmFor(run.mode),
+      fs: new FsTools(guard),
+      guard,
+      ticket: run.ticket,
+      plan,
+      audit: this.auditor(id),
+      repair: { files: first.files, diff: first.diff, verification, review, feedback },
+    });
+
+    const files = [...first.files, ...repaired.files.filter((f) => !first.files.some((g) => samePath(f.path, g.path)))];
+    const git = await Git.open(guard.root);
+    const { diff, stat: diffStat } = await git.diffAgainstHead(files.map((f) => f.path));
+    await store.patch(id, {
+      implementation: {
+        ...first,
+        files,
+        untouchedApprovedFiles: plan.changes.map((c) => c.path).filter((p) => !files.some((f) => samePath(f.path, p))),
+        notes: repaired.notes,
+        diff,
+        diffStat,
+      },
+    });
+    await store.applyEvent(id, { type: "implemented" });
+    await this.verifyAndReview(id, guard);
+  }
+
+  /** Shared by the first attempt and the repair. Ends in COMPLETED, or in AWAITING_DECISION if there are problems. */
+  private async verifyAndReview(id: string, guard: WorkspaceGuard): Promise<void> {
+    const { store } = this.deps;
+    const run = await store.get(id);
+    const { plan, implementation } = run;
+    if (!plan || !implementation) throw new Error("run has nothing to verify");
 
     // 3. Verify with real commands.
     await store.patch(id, { progress: "Running verification commands…" });
@@ -143,14 +237,32 @@ export class Orchestrator {
 
     // 4. Independent review in a fresh conversation.
     await store.patch(id, { progress: "Independent review…" });
-    const { review } = await reviewChange({ llm, ticket: run.ticket, plan, diff, verification, audit });
-    await store.patch(id, { review });
+    const { review } = await reviewChange({
+      llm: this.deps.llmFor(run.mode),
+      ticket: run.ticket,
+      plan,
+      diff: implementation.diff,
+      verification,
+      audit: this.auditor(id),
+    });
 
-    // 5. Deterministic report from recorded facts.
-    const final = await store.get(id);
-    const report = buildReport(final, await store.readAudit(id));
-    await store.patch(id, { report, progress: "Done" });
+    // 5. Code decides whether the result is good enough to finish; otherwise the developer does.
+    const reasons = attentionReasons(verification, review);
+    if (reasons.length > 0) {
+      await store.patch(id, { review, attention: reasons, progress: "Waiting for your decision" });
+      await store.applyEvent(id, { type: "review_flagged", reasons });
+      return;
+    }
+    await store.patch(id, { review });
+    await this.writeReport(id);
     await store.applyEvent(id, { type: "reviewed" });
+  }
+
+  /** Deterministic report from recorded facts. */
+  private async writeReport(id: string): Promise<RunRecord> {
+    const { store } = this.deps;
+    const report = buildReport(await store.get(id), await store.readAudit(id));
+    return store.patch(id, { report, progress: "Done" });
   }
 
   private auditor(id: string): AuditFn {
@@ -176,4 +288,25 @@ async function openWorkspace(root: string): Promise<WorkspaceGuard> {
   const info = await stat(root).catch(() => undefined);
   if (!info?.isDirectory()) throw new WorkspaceError(`workspace folder not found: ${root}`);
   return WorkspaceGuard.create(root);
+}
+
+function samePath(a: string, b: string): boolean {
+  return a.toLowerCase() === b.toLowerCase();
+}
+
+/** A repair edits exactly what was tested and reviewed, so the developer's own later edits are never overwritten. */
+async function assertUntouched(run: RunRecord): Promise<void> {
+  const impl = run.implementation;
+  if (!impl) throw new Error("run has no implementation");
+  const changed = new WorkspaceError(
+    `the repository changed since the review. Switch to ${impl.branch} and undo the later edits, or accept the change as is`,
+  );
+  const git = await Git.open(run.workspaceRoot);
+  try {
+    if ((await git.currentBranch()) !== impl.branch || (await git.headCommit()) !== impl.baseCommit) throw changed;
+    if ((await git.diffAgainstHead(impl.files.map((f) => f.path))).diff !== impl.diff) throw changed;
+  } catch (err) {
+    if (err instanceof GitError) throw changed; // e.g. a file or the branch was deleted
+    throw err;
+  }
 }

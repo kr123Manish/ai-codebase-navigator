@@ -3,10 +3,12 @@ import type { LLMClient, LLMEffort } from "../llm/llmClient.js";
 import { redactSecrets } from "../security/redact.js";
 import { UNTRUSTED_DATA_RULES, wrapUntrusted } from "../security/untrusted.js";
 import { EditSchema, applyWrites, prepareEdits } from "../tools/editApplier.js";
+import type { CommandOutcome } from "../tools/commandRunner.js";
 import type { FsTools } from "../tools/fsTools.js";
 import type { WorkspaceGuard } from "../tools/workspaceGuard.js";
 import { pick } from "./explorePlan.js";
 import type { Plan } from "./planSchema.js";
+import { describeVerification, type Review } from "./review.js";
 import { runToolLoop, type AuditFn, type Usage } from "./toolLoop.js";
 
 export const SubmitEditsSchema = z.strictObject({
@@ -14,7 +16,19 @@ export const SubmitEditsSchema = z.strictObject({
   notes: z.string().max(4000).describe("Short explanation of the change for the developer"),
 });
 
+/** What went wrong in the first attempt, for a repair round the developer requested. */
+export interface RepairContext {
+  /** Files the first attempt wrote. They exist now, so they are edited rather than created. */
+  files: readonly { path: string }[];
+  diff: string;
+  verification: readonly CommandOutcome[];
+  review: Review;
+  /** The developer's instruction; may be empty. */
+  feedback: string;
+}
+
 export interface ImplementOptions {
+  repair?: RepairContext;
   llm: LLMClient;
   fs: FsTools;
   guard: WorkspaceGuard;
@@ -50,9 +64,15 @@ export const IMPLEMENT_SYSTEM_PROMPT = [
 
 /** Implementation stage: the model proposes edits as data; edits are validated against the approved plan and applied. */
 export async function implementPlan(options: ImplementOptions): Promise<ImplementResult> {
-  const approved = options.plan.changes.map((c) => ({ path: c.path, action: c.action }));
+  const { repair } = options;
+  // The write scope is the approved plan in both cases; a repair can never widen it.
+  const existing = new Set(repair?.files.map((f) => f.path.toLowerCase()));
+  const approved = options.plan.changes.map((c) => ({
+    path: c.path,
+    action: existing.has(c.path.toLowerCase()) ? ("modify" as const) : c.action,
+  }));
   const result = await runToolLoop({
-    stage: "implement",
+    stage: repair ? "repair" : "implement",
     llm: options.llm,
     system: IMPLEMENT_SYSTEM_PROMPT,
     initialPrompt: [
@@ -60,6 +80,7 @@ export async function implementPlan(options: ImplementOptions): Promise<Implemen
       wrapUntrusted("ticket", redactSecrets(options.ticket).text),
       "Approved plan (approved by a human; the file list is the write scope):",
       JSON.stringify(options.plan, null, 2),
+      ...(repair ? describeRepair(repair) : []),
     ].join("\n\n"),
     fs: options.fs,
     submitTool: {
@@ -88,6 +109,22 @@ export async function implementPlan(options: ImplementOptions): Promise<Implemen
     ...pick(options, ["audit", "effort", "maxTurns", "maxSubmitAttempts"]),
   });
   return { ...result.value, turns: result.turns, usage: result.usage };
+}
+
+function describeRepair(repair: RepairContext): string[] {
+  return [
+    "Repair round: a first attempt is already applied to the files, and it has the problems below. Find the cause and",
+    "fix it with the smallest edits. Files from the first attempt already exist, so use replace edits for them and read",
+    "their current content first. Do not weaken or delete tests to make them pass.",
+    "Instruction from the developer who requested this repair:",
+    redactSecrets(repair.feedback).text.trim() || "(none)",
+    "Diff of the first attempt:",
+    wrapUntrusted("git_diff", redactSecrets(repair.diff).text),
+    "Verification results of the first attempt:",
+    describeVerification(repair.verification),
+    "Independent review of the first attempt:",
+    wrapUntrusted("review", redactSecrets(JSON.stringify(repair.review, null, 2)).text),
+  ];
 }
 
 function submitEditsInputSchema() {

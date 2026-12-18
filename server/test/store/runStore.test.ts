@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, open, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -120,6 +120,39 @@ describe("RunStore: transitions and audit log", () => {
   it("leaves no temp files behind after writes", async () => {
     const { id } = await store.create(input);
     await store.applyEvent(id, { type: "start" });
+    expect((await readdir(path.join(baseDir, "runs", id))).sort()).toEqual(["audit.jsonl", "run.json"]);
+  });
+});
+
+/** Windows refuses to rename over a file that is open elsewhere. On other systems these pass trivially. */
+describe("RunStore: saving while run.json is being read", () => {
+  it("never fails a save while the same run is polled in a tight loop", async () => {
+    const { id } = await store.create(input);
+    let stop = false;
+    const poll = async () => {
+      while (!stop) await store.get(id);
+    };
+    const pollers = [poll(), poll()];
+    try {
+      for (let i = 0; i < 50; i++) await store.patch(id, { progress: `step ${i}` });
+    } finally {
+      stop = true;
+      await Promise.all(pollers);
+    }
+    expect((await store.get(id)).progress).toBe("step 49");
+  });
+
+  it("waits for another program to release run.json", async () => {
+    const { id } = await store.create(input);
+    const handle = await open(path.join(baseDir, "runs", id, "run.json"), "r");
+    const timer = setTimeout(() => void handle.close(), 150);
+    try {
+      await store.applyEvent(id, { type: "start" });
+    } finally {
+      clearTimeout(timer);
+      await handle.close().catch(() => undefined);
+    }
+    expect((await store.get(id)).workflow.state).toBe("EXPLORING");
     expect((await readdir(path.join(baseDir, "runs", id))).sort()).toEqual(["audit.jsonl", "run.json"]);
   });
 });

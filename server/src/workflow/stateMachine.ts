@@ -4,6 +4,9 @@
  * This is where the human-approval gate is enforced: the only way into IMPLEMENTING is an
  * "approve" event while AWAITING_APPROVAL. Nothing the LLM outputs can produce that event;
  * it comes only from the approve API route.
+ *
+ * A change with failed tests or review problems stops in AWAITING_DECISION. Only the developer can leave it:
+ * accept the change as is, or request one repair round (which goes back through tests and review).
  */
 
 export const WORKFLOW_STATES = [
@@ -14,6 +17,7 @@ export const WORKFLOW_STATES = [
   "IMPLEMENTING",
   "VERIFYING",
   "REVIEWING",
+  "AWAITING_DECISION",
   "COMPLETED",
   "FAILED",
 ] as const;
@@ -21,6 +25,8 @@ export const WORKFLOW_STATES = [
 export type WorkflowState = (typeof WORKFLOW_STATES)[number];
 
 export const TERMINAL_STATES: ReadonlySet<WorkflowState> = new Set(["COMPLETED", "FAILED"]);
+/** Nothing runs in these states; the run waits for the developer. */
+export const WAITING_STATES: ReadonlySet<WorkflowState> = new Set(["AWAITING_APPROVAL", "AWAITING_DECISION"]);
 
 /** Tagged union: `type` says which event it is, and TypeScript knows which extra fields exist. */
 export type WorkflowEvent =
@@ -33,6 +39,9 @@ export type WorkflowEvent =
   | { type: "implemented" }
   | { type: "verified" }
   | { type: "reviewed" }
+  | { type: "review_flagged"; reasons: string[] }
+  | { type: "accept_as_is" }
+  | { type: "request_repair"; feedback: string }
   | { type: "fail"; error: string };
 
 export type WorkflowEventType = WorkflowEvent["type"];
@@ -41,9 +50,12 @@ export interface WorkflowSnapshot {
   state: WorkflowState;
   /** How many times the run went back to EXPLORING (rejections + invalid plans). */
   replanCount: number;
+  /** How many repair rounds the developer requested; absent means none. */
+  repairCount?: number | undefined;
 }
 
 export const DEFAULT_MAX_REPLANS = 3;
+export const MAX_REPAIRS = 1;
 
 export const INITIAL_SNAPSHOT: WorkflowSnapshot = { state: "CREATED", replanCount: 0 };
 
@@ -66,7 +78,8 @@ const TRANSITIONS: Readonly<Partial<Record<WorkflowState, Partial<Record<Workflo
   AWAITING_APPROVAL: { approve: "IMPLEMENTING", reject: "EXPLORING" },
   IMPLEMENTING: { implemented: "VERIFYING" },
   VERIFYING: { verified: "REVIEWING" },
-  REVIEWING: { reviewed: "COMPLETED" },
+  REVIEWING: { reviewed: "COMPLETED", review_flagged: "AWAITING_DECISION" },
+  AWAITING_DECISION: { accept_as_is: "COMPLETED", request_repair: "IMPLEMENTING" },
 };
 
 /** Returns the next snapshot, or throws IllegalTransitionError. Never mutates its input. */
@@ -92,6 +105,14 @@ export function transition(
     throw new IllegalTransitionError(from, event.type, "rejection needs feedback so the re-plan can use it");
   }
 
+  if (event.type === "request_repair") {
+    const repairCount = current.repairCount ?? 0;
+    if (repairCount >= MAX_REPAIRS) {
+      throw new IllegalTransitionError(from, event.type, `repair limit of ${MAX_REPAIRS} reached`);
+    }
+    return { ...current, state: to, repairCount: repairCount + 1 };
+  }
+
   const loopsBack = to === "EXPLORING" && from !== "CREATED";
   if (loopsBack) {
     if (current.replanCount >= maxReplans) {
@@ -103,7 +124,8 @@ export function transition(
 }
 
 /** Event types accepted in a state; used by the API and UI to show what can happen next. */
-export function allowedEvents(state: WorkflowState): WorkflowEventType[] {
+export function allowedEvents(state: WorkflowState, repairCount = 0): WorkflowEventType[] {
   if (TERMINAL_STATES.has(state)) return [];
-  return [...(Object.keys(TRANSITIONS[state] ?? {}) as WorkflowEventType[]), "fail"];
+  const events = Object.keys(TRANSITIONS[state] ?? {}) as WorkflowEventType[];
+  return [...events.filter((e) => e !== "request_repair" || repairCount < MAX_REPAIRS), "fail"];
 }

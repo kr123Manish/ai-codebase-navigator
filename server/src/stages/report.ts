@@ -12,7 +12,7 @@ export function buildReport(run: RunRecord, audit: readonly AuditEntry[]): strin
   const verification = run.verification ?? [];
 
   lines.push(`# Change report: run ${run.id.slice(0, 8)}`, "");
-  lines.push(`- **Mode:** ${run.mode === "demo" ? "demo (scripted responses, no AI)" : `Claude API (${run.model ?? "?"})`}`);
+  lines.push(`- **Mode:** ${run.mode !== "claude" ? "demo (scripted responses, no AI)" : `Claude API (${run.model ?? "?"})`}`);
   lines.push(`- **Workspace:** \`${run.workspaceRoot}\``);
   if (impl) lines.push(`- **Branch:** \`${impl.branch}\` (from \`${impl.baseBranch}\` @ ${impl.baseCommit.slice(0, 8)})`);
   lines.push("");
@@ -38,6 +38,12 @@ export function buildReport(run: RunRecord, audit: readonly AuditEntry[]): strin
   }
   lines.push("");
 
+  for (const [i, attempt] of (run.previousAttempts ?? []).entries()) {
+    lines.push(`## Attempt ${i + 1} (replaced by a repair the developer requested)`, "");
+    for (const reason of attempt.attention) lines.push(`- ${reason}`);
+    lines.push(`- Developer's instruction: ${attempt.feedback || "(none)"}`, "");
+  }
+
   if (review) {
     lines.push(`## Independent review: ${review.verdict.replace("_", " ")}`, "", review.summary, "");
     if (review.acceptanceCriteria.length > 0) {
@@ -50,6 +56,7 @@ export function buildReport(run: RunRecord, audit: readonly AuditEntry[]): strin
   }
 
   const unresolved = [
+    ...(run.attention ?? []).map((reason) => `Accepted as is by the developer: ${reason}`),
     ...(plan?.openQuestions.map((q) => `Open question from planning: ${q}`) ?? []),
     ...(run.planWarnings ?? []).map((w) => `Plan warning: ${w}`),
     ...(impl?.untouchedApprovedFiles ?? []).map((f) => `Approved file was not changed: ${f}`),

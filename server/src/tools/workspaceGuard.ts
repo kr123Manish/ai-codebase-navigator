@@ -122,7 +122,9 @@ export class WorkspaceGuard {
     if (path.isAbsolute(requested) || path.win32.isAbsolute(requested) || /^[a-zA-Z]:/.test(requested)) {
       throw new WorkspaceViolationError("invalid_path", requested, "absolute paths are not accepted");
     }
-    const lexical = path.resolve(this.root, requested);
+    // "\\" is a separator on Windows but a legal file-name character on Linux. Treat it as a separator everywhere, so a
+    // path means the same thing, and is checked the same way, on every system.
+    const lexical = path.resolve(this.root, requested.replaceAll("\\", "/"));
     this.assertAllowed(requested, lexical, "requested");
     return lexical;
   }

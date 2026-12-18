@@ -18,7 +18,7 @@ let orchestrator: Orchestrator;
 beforeAll(async () => {
   sandbox = await mkdtemp(path.join(tmpdir(), "navigator-api-"));
   const store = new RunStore(path.join(sandbox, "data"));
-  orchestrator = new Orchestrator({ store, llmFor: () => new DemoLLMClient(0), commands: DEFAULT_COMMANDS });
+  orchestrator = new Orchestrator({ store, llmFor: (mode) => new DemoLLMClient(0, { firstAttemptFails: mode === "demo_repair" }), commands: DEFAULT_COMMANDS });
   const app = createApp({
     api: {
       store,
@@ -49,7 +49,7 @@ const post = (url: string, body?: unknown, headers: Record<string, string> = {})
 describe("API", () => {
   it("serves config", async () => {
     const res = await fetch(`${base}/config`);
-    expect(await res.json()).toEqual({ model: "claude-opus-5-5", modes: ["demo", "claude"], commandIds: ["test", "typecheck", "lint"] });
+    expect(await res.json()).toEqual({ model: "claude-opus-5-5", modes: ["demo", "demo_repair", "claude"], commandIds: ["test", "typecheck", "lint"] });
   });
 
   it("runs the demo flow over HTTP", async () => {
@@ -78,6 +78,30 @@ describe("API", () => {
     expect(list[0]).toMatchObject({ id, title: "INV-42: Fetch a single invoice by id" });
     const audit = (await (await fetch(`${base}/runs/${id}/audit`)).json()) as unknown[];
     expect(audit.length).toBeGreaterThan(10);
+  }, 60_000);
+
+  it("repairs a failed attempt over HTTP and reports usage", async () => {
+    const setup = (await (await post("/demo/setup")).json()) as { workspaceRoot: string; ticket: string };
+    const { id } = (await (await post("/runs", { ...setup, mode: "demo_repair" })).json()) as { id: string };
+    await orchestrator.idle(id);
+    // Neither decision is possible before the change exists.
+    expect((await post(`/runs/${id}/accept`)).status).toBe(409);
+    expect((await post(`/runs/${id}/repair`)).status).toBe(409);
+    await post(`/runs/${id}/approve`);
+    await orchestrator.idle(id);
+
+    const flagged = (await (await fetch(`${base}/runs/${id}`)).json()) as { workflow: { state: string }; allowedEvents: string[] };
+    expect(flagged.workflow.state).toBe("AWAITING_DECISION");
+    expect(flagged.allowedEvents).toEqual(["accept_as_is", "request_repair", "fail"]);
+
+    expect((await post(`/runs/${id}/repair`, { feedback: "x", files: [".env"] })).status).toBe(400);
+    expect((await post(`/runs/${id}/repair`, { feedback: "reject 0 too" })).status).toBe(200);
+    await orchestrator.idle(id);
+    expect(((await (await fetch(`${base}/runs/${id}`)).json()) as typeof flagged).workflow.state).toBe("COMPLETED");
+
+    const usage = (await (await fetch(`${base}/runs/${id}/usage`)).json()) as { stages: { stage: string; calls: number }[] };
+    expect(usage.stages.map((s) => s.stage)).toEqual(["explore", "implement", "tests", "review", "repair"]);
+    expect(usage.stages.find((s) => s.stage === "tests")?.calls).toBe(2);
   }, 60_000);
 
   it("validates input and maps errors to status codes", async () => {

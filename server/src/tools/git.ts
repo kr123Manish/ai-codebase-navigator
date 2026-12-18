@@ -61,11 +61,16 @@ export class Git {
     await this.run(["switch", "-c", name]);
   }
 
-  /** Diff of the working tree against HEAD, including new files (marked intent-to-add first). */
-  async diffAgainstHead(): Promise<{ diff: string; stat: string }> {
-    await this.run(["add", "--intent-to-add", "--", "."]);
-    const stat = (await this.run(["diff", "HEAD", "--stat"])).stdout;
-    const diff = (await this.run(["diff", "HEAD"])).stdout;
+  /**
+   * Diff of the given files against HEAD, including new files (marked intent-to-add first). Limited to files the
+   * tool wrote, so anything a test run leaves behind never appears as part of the change.
+   */
+  async diffAgainstHead(paths: readonly string[]): Promise<{ diff: string; stat: string }> {
+    if (paths.length === 0) return { diff: "", stat: "" };
+    const literal = "--literal-pathspecs"; // file names are never treated as patterns
+    await this.run([literal, "add", "--intent-to-add", "--", ...paths]);
+    const stat = (await this.run([literal, "diff", "HEAD", "--stat", "--", ...paths])).stdout;
+    const diff = (await this.run([literal, "diff", "HEAD", "--", ...paths])).stdout;
     return { diff, stat };
   }
 

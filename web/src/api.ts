@@ -8,10 +8,11 @@ export type State =
   | "IMPLEMENTING"
   | "VERIFYING"
   | "REVIEWING"
+  | "AWAITING_DECISION"
   | "COMPLETED"
   | "FAILED";
 
-export type Mode = "demo" | "claude";
+export type Mode = "demo" | "demo_repair" | "claude";
 
 export interface Plan {
   summary: string;
@@ -44,6 +45,15 @@ export interface Review {
   unresolved: string[];
 }
 
+export interface Implementation {
+  branch: string;
+  baseBranch: string;
+  files: { path: string; created: boolean }[];
+  notes: string;
+  diff: string;
+  diffStat: string;
+}
+
 export interface Run {
   id: string;
   createdAt: string;
@@ -51,23 +61,25 @@ export interface Run {
   workspaceRoot: string;
   mode: Mode;
   model?: string;
-  workflow: { state: State; replanCount: number };
+  workflow: { state: State; replanCount: number; repairCount?: number };
   history: { at: string; event: string; from: State; to: State }[];
   feedback: string[];
   lastError?: string;
   progress?: string;
   plan?: Plan;
   planWarnings?: string[];
-  implementation?: {
-    branch: string;
-    baseBranch: string;
-    files: { path: string; created: boolean }[];
-    notes: string;
-    diff: string;
-    diffStat: string;
-  };
+  implementation?: Implementation;
   verification?: CommandResult[];
   review?: Review;
+  /** Why the run stopped for the developer's decision after review. */
+  attention?: string[];
+  previousAttempts?: {
+    implementation: Implementation;
+    verification: CommandResult[];
+    review: Review;
+    attention: string[];
+    feedback: string;
+  }[];
   report?: string;
   allowedEvents: string[];
 }
@@ -86,10 +98,35 @@ export interface AuditEntry {
   data: Record<string, unknown>;
 }
 
+export interface StageUsage {
+  stage: string;
+  calls: number;
+  inputTokens: number;
+  outputTokens: number;
+  durationMs: number;
+  costUsd: number | null;
+}
+
+export interface UsageSummary {
+  stages: StageUsage[];
+  total: Omit<StageUsage, "stage">;
+}
+
+/** The server answered with an error status (as opposed to not answering at all). */
+export class ApiError extends Error {
+  override readonly name = "ApiError";
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
   const body = (await res.json().catch(() => ({}))) as { error?: string; issues?: string[] };
-  if (!res.ok) throw new Error([body.error ?? `HTTP ${res.status}`, ...(body.issues ?? [])].join(": "));
+  if (!res.ok) throw new ApiError(res.status, [body.error ?? `HTTP ${res.status}`, ...(body.issues ?? [])].join(": "));
   return body as T;
 }
 
@@ -105,6 +142,9 @@ export const api = {
   listRuns: () => request<RunSummary[]>("/api/runs"),
   getRun: (id: string) => request<Run>(`/api/runs/${id}`),
   getAudit: (id: string) => request<AuditEntry[]>(`/api/runs/${id}/audit`),
+  getUsage: (id: string) => request<UsageSummary>(`/api/runs/${id}/usage`),
+  accept: (id: string) => request<Run>(`/api/runs/${id}/accept`, json({})),
+  repair: (id: string, feedback: string) => request<Run>(`/api/runs/${id}/repair`, json({ feedback })),
   createRun: (body: { ticket: string; workspaceRoot: string; mode: Mode }) => request<Run>("/api/runs", json(body)),
   approve: (id: string) => request<Run>(`/api/runs/${id}/approve`, json({})),
   reject: (id: string, feedback: string) => request<Run>(`/api/runs/${id}/reject`, json({ feedback })),

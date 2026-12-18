@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { LLMClient, LLMEffort } from "../llm/llmClient.js";
 import { redactSecrets } from "../security/redact.js";
 import { UNTRUSTED_DATA_RULES, wrapUntrusted } from "../security/untrusted.js";
-import type { CommandResult } from "../tools/commandRunner.js";
+import type { CommandOutcome } from "../tools/commandRunner.js";
 import { pick } from "./explorePlan.js";
 import type { Plan } from "./planSchema.js";
 import { runToolLoop, type AuditFn, type Usage } from "./toolLoop.js";
@@ -39,7 +39,7 @@ export interface ReviewOptions {
   ticket: string;
   plan: Plan;
   diff: string;
-  verification: readonly CommandResult[];
+  verification: readonly CommandOutcome[];
   audit?: AuditFn;
   effort?: LLMEffort;
 }
@@ -77,18 +77,6 @@ export async function reviewChange(options: ReviewOptions): Promise<{ review: Re
 
 export function buildReviewPrompt(options: ReviewOptions): string {
   const diff = options.diff.length > MAX_DIFF_CHARS ? `${options.diff.slice(0, MAX_DIFF_CHARS)}\n[diff truncated]` : options.diff;
-  const verification =
-    options.verification.length === 0
-      ? "No verification commands were run."
-      : options.verification
-          .map((r) => {
-            const output = tail(`${r.stdout}\n${r.stderr}`.trim(), MAX_OUTPUT_CHARS);
-            return [
-              `### Command \`${r.display}\` (id ${r.commandId}): exit code ${r.exitCode}${r.timedOut ? " (timed out)" : ""}`,
-              wrapUntrusted(`command_output:${r.commandId}`, redactSecrets(output).text),
-            ].join("\n");
-          })
-          .join("\n\n");
   return [
     "Ticket:",
     wrapUntrusted("ticket", redactSecrets(options.ticket).text),
@@ -101,8 +89,22 @@ export function buildReviewPrompt(options: ReviewOptions): string {
     "Diff of the change:",
     wrapUntrusted("git_diff", redactSecrets(diff).text),
     "Verification results:",
-    verification,
+    describeVerification(options.verification),
   ].join("\n\n");
+}
+
+/** Command results as prompt text, with the output redacted and marked as untrusted. */
+export function describeVerification(results: readonly CommandOutcome[]): string {
+  if (results.length === 0) return "No verification commands were run.";
+  return results
+    .map((r) => {
+      const output = tail(`${r.stdout}\n${r.stderr}`.trim(), MAX_OUTPUT_CHARS);
+      return [
+        `### Command \`${r.display}\` (id ${r.commandId}): exit code ${r.exitCode}${r.timedOut ? " (timed out)" : ""}`,
+        wrapUntrusted(`command_output:${r.commandId}`, redactSecrets(output).text),
+      ].join("\n");
+    })
+    .join("\n\n");
 }
 
 function tail(s: string, max: number): string {

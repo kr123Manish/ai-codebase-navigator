@@ -1,10 +1,10 @@
 # Project State
 
-_Last updated: 2026-12-16 ~23:35 IST (Session 2)_
+_Last updated: 2026-12-17 ~23:30 IST (Session 3)_
 
 ## Current phase
 **M0–M4 DONE and working end to end in demo mode.** Live Claude run still BLOCKED (no credentials).
-Next: M5 (browser click-through, live run, second ticket, recording, polish).
+Next: M5 (commit, live run, write-up, recording).
 
 ## How to see it
 `npm start` → http://127.0.0.1:3001 → "Load demo repo + ticket" → Start → Approve.
@@ -45,6 +45,13 @@ Next: M5 (browser click-through, live run, second ticket, recording, polish).
 - [x] README with run instructions; `npm start` builds and serves UI + API on :3001
 - [x] M2–M4 committed and pushed to `develop` (commit "feat: M2-M4 …")
 
+- [x] Run store `EPERM` bug fixed (`store/renameWithRetry.ts`, locked reads) and interrupted runs marked `FAILED` at
+      startup (D-010).
+
+- [x] Repair round and human decision after failed tests or review problems (D-011), with a scripted failing demo
+- [x] UI: polling continues after decisions and reconnects; diff shows every line; time and estimated cost per stage
+- [x] UI tests, CI workflow for Windows and Linux, README section on production changes (D-012).
+
 ## Environment (verified 2026-12-16)
 | Item | Value |
 |---|---|
@@ -82,7 +89,17 @@ express 5.3.0, zod 4.6.7, tsx 4.23.16, @types/express 5.0.6, react / react-dom 1
 | `npm test` (full, end of M4) | **14 files passed, 1 skipped; 158 passed, 3 skipped** |
 | `npm run typecheck`, `npm run build` (end of M4) | clean / OK (web 232 kB JS) |
 | Live server smoke run (`node server/dist/index.js`, demo run via HTTP) | UI served; run COMPLETED; target `npm test` exit 0; review looks_good |
-| Human click-through of the UI in a browser | **not done yet** |
+| Session 3: new store tests on the old code | **2 failed** with `EPERM rename` (bug reproduced) |
+| Session 3: `npm test` (full, after the fix) | **15 files passed, 1 skipped; 166 passed, 3 skipped** |
+| Session 3: `npm run typecheck`, `npm run build` | first typecheck **1 error** (`Promise.withResolvers`), fixed; then clean / OK |
+| Session 3: store stress test, 500 saves | before: 500 failed with readers, 25 without; after: **0 and 0** |
+| Session 3: live server, 5 demo runs polled nonstop | 5/5 COMPLETED, target `npm test` exit 0 |
+| Session 3, part 2: new UI polling tests on the old code | **2 failed** (both bugs reproduced) |
+| Session 3, part 2: Linux (Ubuntu in WSL, Node 24.19.0), 1st run | **3 failed**; path guard and one test fixed |
+| Session 3, part 2: scripted click-through in headless Edge | reject, approve, failed attempt, repair, completed; 69 of 69 diff lines visible; no console errors |
+| Session 3, part 2: final run on Windows | server **184 passed, 3 skipped**; web **9 passed**; typecheck and build OK |
+| Session 3, part 2: final run on Linux | server **186 passed, 1 skipped**; web **9 passed**; typecheck and build OK |
+| GitHub Actions CI | **not run yet** (needs a push) |
 
 ## Known issues / risks
 1. ~~Path contains `&`~~ — resolved: folder is now `ai-codebase-navigator`. The remaining space in the user

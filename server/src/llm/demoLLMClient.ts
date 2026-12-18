@@ -1,6 +1,10 @@
 import type { LLMClient, LLMMessage, LLMRequest } from "./llmClient.js";
 import { fakeMessage, text, type FakeBlock } from "./fakeLLMClient.js";
 
+const CORRECT_ID_CHECK = "    if (!Number.isInteger(id) || id <= 0) {";
+const BUGGY_ID_CHECK = "    if (Number.isNaN(id)) {";
+const NOT_VERIFIED = "The test run did not pass; see the verification output.";
+
 /**
  * DEMO MODE ONLY. A pre-scripted stand-in for Claude, written for examples/sample-repo and ticket INV-42,
  * so the full workflow can be shown without API credentials. Every response is labelled as scripted.
@@ -12,15 +16,25 @@ export class DemoLLMClient implements LLMClient {
   readonly model = "demo-scripted (no AI)";
   private ids = 0;
 
-  /** `delayMs` slows replies down so the UI can show progress; tests pass 0. */
-  constructor(private readonly delayMs = 600) {}
+  /**
+   * `delayMs` slows replies down so the UI can show progress; tests pass 0.
+   * `firstAttemptFails` scripts a realistic bug (id 0 and negative ids are not rejected) that the target repo's
+   * real tests catch, followed by a working fix when the developer requests a repair.
+   */
+  constructor(
+    private readonly delayMs = 600,
+    private readonly options: { firstAttemptFails?: boolean } = {},
+  ) {}
 
   async createMessage(request: LLMRequest): Promise<LLMMessage> {
     const tools = new Set((request.tools ?? []).map((t) => ("name" in t ? t.name : "")));
     const step = request.messages.filter((m) => m.role === "assistant").length;
     if (this.delayMs > 0) await new Promise((r) => setTimeout(r, this.delayMs));
     if (tools.has("submit_plan")) return this.reply(this.explore(step, request));
-    if (tools.has("submit_edits")) return this.reply(this.implement(step));
+    if (tools.has("submit_edits")) {
+      const isRepair = JSON.stringify(request.messages[0]?.content ?? "").includes("Repair round:");
+      return this.reply(isRepair ? this.repair(step) : this.implement(step));
+    }
     if (tools.has("submit_review")) return this.reply(this.review(request));
     return this.reply([text("[demo] Unknown stage.")]);
   }
@@ -119,7 +133,7 @@ export class DemoLLMClient implements LLMClient {
               "  const match = pathname.match(/^\\/invoices\\/([^/]+)$/);",
               '  if (method === "GET" && match) {',
               "    const id = Number(match[1]);",
-              "    if (!Number.isInteger(id) || id <= 0) {",
+              this.options.firstAttemptFails ? BUGGY_ID_CHECK : CORRECT_ID_CHECK,
               '      return { status: 400, body: { error: "Invoice id must be a positive integer" } };',
               "    }",
               "    const invoice = getInvoiceById(id);",
@@ -163,6 +177,21 @@ export class DemoLLMClient implements LLMClient {
     ];
   }
 
+  private repair(step: number): FakeBlock[] {
+    if (step === 0) {
+      return [
+        text("[demo, scripted] Reading the route that failed its test."),
+        this.use("read_file", { path: "src/router.js" }),
+      ];
+    }
+    return [
+      this.use("submit_edits", {
+        notes: "The id check only rejected non-numeric ids. It now also rejects 0, negative numbers and fractions.",
+        edits: [{ kind: "replace", path: "src/router.js", search: BUGGY_ID_CHECK, replace: CORRECT_ID_CHECK }],
+      }),
+    ];
+  }
+
   private review(request: LLMRequest): FakeBlock[] {
     const prompt = JSON.stringify(request.messages[0]?.content ?? "");
     const failed = /exit code (?!0\b)\S+|timed out|No verification commands were run/.test(prompt);
@@ -173,11 +202,20 @@ export class DemoLLMClient implements LLMClient {
           ? "[demo, scripted] The route and data function were added, but verification did not pass, so the change cannot be accepted yet."
           : "[demo, scripted] The diff adds getInvoiceById() and a GET /invoices/:id route that validates the id and returns 200/400/404, with tests for each case. The test run passed.",
         acceptanceCriteria: [
-          { criterion: "200 with the invoice when it exists", status: failed ? "unclear" : "met", evidence: "router.js returns { status: 200, body: invoice }; covered by test 'returns the invoice'" },
-          { criterion: "404 when the invoice does not exist", status: failed ? "unclear" : "met", evidence: 'returns { error: "Invoice not found" }; covered by the 404 test' },
-          { criterion: "400 for a non-positive-integer id", status: failed ? "unclear" : "met", evidence: "Number.isInteger(id) && id > 0 check; test covers abc, 0, -1, 1.5" },
+          { criterion: "200 with the invoice when it exists", status: failed ? "unclear" : "met", evidence: failed ? NOT_VERIFIED : "router.js returns { status: 200, body: invoice }; covered by test 'returns the invoice'" },
+          { criterion: "404 when the invoice does not exist", status: failed ? "unclear" : "met", evidence: failed ? NOT_VERIFIED : 'returns { error: "Invoice not found" }; covered by the 404 test' },
+          { criterion: "400 for a non-positive-integer id", status: failed ? (this.options.firstAttemptFails ? "not_met" : "unclear") : "met", evidence: failed ? NOT_VERIFIED : "Number.isInteger(id) && id > 0 check; test covers abc, 0, -1, 1.5" },
         ],
         findings: [
+          ...(failed && this.options.firstAttemptFails
+            ? [
+                {
+                  severity: "high",
+                  file: "src/router.js",
+                  message: "Only non-numeric ids are rejected. 0, -1 and 1.5 reach the lookup and return 404 instead of 400.",
+                },
+              ]
+            : []),
           {
             severity: "low",
             file: "src/router.js",

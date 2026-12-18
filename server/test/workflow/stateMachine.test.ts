@@ -79,6 +79,40 @@ describe("stateMachine: rejection and re-plan limits", () => {
   });
 });
 
+describe("stateMachine: decision after a flagged review", () => {
+  const flagged = run([
+    ...toApproval,
+    { type: "approve" },
+    { type: "implemented" },
+    { type: "verified" },
+    { type: "review_flagged", reasons: ["npm test failed"] },
+  ]);
+
+  it("waits for the developer, who can accept the change as is", () => {
+    expect(flagged.state).toBe("AWAITING_DECISION");
+    expect(transition(flagged, { type: "accept_as_is" }).state).toBe("COMPLETED");
+  });
+
+  it("cannot complete without a decision", () => {
+    for (const type of ["reviewed", "implemented", "verified", "approve"] as const) {
+      expect(() => transition(flagged, { type })).toThrow(IllegalTransitionError);
+    }
+  });
+
+  it("allows exactly one repair, which goes through tests and review again", () => {
+    const repairing = transition(flagged, { type: "request_repair", feedback: "" });
+    expect(repairing).toEqual({ state: "IMPLEMENTING", replanCount: 0, repairCount: 1 });
+    const again = run([{ type: "implemented" }, { type: "verified" }, { type: "review_flagged", reasons: ["x"] }], repairing);
+    expect(() => transition(again, { type: "request_repair", feedback: "" })).toThrow(/repair limit of 1/);
+    expect(allowedEvents(flagged.state, flagged.repairCount)).toEqual(["accept_as_is", "request_repair", "fail"]);
+    expect(allowedEvents(again.state, again.repairCount)).toEqual(["accept_as_is", "fail"]);
+  });
+
+  it("does not let a run skip the plan approval by asking for a repair", () => {
+    expect(() => transition(run(toApproval), { type: "request_repair", feedback: "" })).toThrow(IllegalTransitionError);
+  });
+});
+
 describe("stateMachine: failure and terminal states", () => {
   const nonTerminal: WorkflowState[] = WORKFLOW_STATES.filter((s) => s !== "COMPLETED" && s !== "FAILED");
 

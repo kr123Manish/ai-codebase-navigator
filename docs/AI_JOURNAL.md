@@ -109,3 +109,27 @@ propose the first milestone. Explicitly: do not implement features yet.
   AWAITING_APPROVAL → approve → COMPLETED, real tests exit 0, branch `navigator/0b1734a5`.
 - Honest gap: it verified the UI only by building it and checking the page is served. A human click-through in a
   browser hasn't happened yet.
+
+### Session 3 (2026-12-17 night): a real bug the tests had missed (my request: "what next?", then "fix the run store rename bug")
+- While comparing the docs with the real files, the AI found a demo run stuck in `EXPLORING`. Two leftover `.tmp` files
+  showed that a save had failed, and that recording the failure had failed too.
+- **This was a bug in the AI's own M1 code.** 158 passing tests missed it because none read a run while saving it.
+- It reproduced the bug before changing anything: 500 of 500 saves failed with constant reads, 25 of 500 without.
+  The two new regression tests failed on the old code with the same `EPERM`.
+- Fix: D-010. The same stress test now gives 0 failures in both cases.
+- Mistakes on the way: `Promise.withResolvers` did not typecheck against our ES2023 setting (rewritten), and its
+  smoke-test script first called a wrong URL.
+- Checked on the real server: the stuck run was marked `FAILED`, and five demo runs completed while being polled nonstop.
+
+### Session 3, part 2: beyond the happy path (my request: "improved version for 3 years SDE")
+- The AI compared the code with what a reviewer would expect and proposed four gaps: no human decision after a failure,
+  no UI tests, no CI, no visible cost. It advised **against** adding Postgres, Redis or Kubernetes just to match a stack.
+- **Bugs in its own earlier code**, all in the UI it had only "verified" by building it and calling the API:
+  - after clicking Approve, the page stopped updating (found by reading; a test failed on the old code)
+  - one failed request stopped updates for good (a test failed on the old code)
+  - the diff hid most added lines, because they were laid out side by side. Every test was green; only a screenshot of
+    the real page showed it
+- Running the CI steps on Linux before the first push found three failing tests. One path rule behaved differently
+  there and was fixed; one test wrongly assumed that upper and lower case never matter.
+- **Mistake:** the AI's browser test used the same demo folder as the app I had open, and made my own run fail
+  ("workspace changed since the run started"). The safety check did its job. Later tests used separate folders.

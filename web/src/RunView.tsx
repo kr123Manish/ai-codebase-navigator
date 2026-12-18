@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
-import { api, type AuditEntry, type CommandResult, type Plan, type Review, type Run, type State } from "./api.js";
+import { ApiError, api, type AuditEntry, type CommandResult, type Plan, type Review, type Run, type State } from "./api.js";
+import { DecisionPanel } from "./DecisionPanel.js";
+import { UsageSection } from "./UsageSection.js";
 import { StateBadge } from "./StateBadge.js";
 
 const STEPS: { label: string; states: State[] }[] = [
@@ -7,54 +9,69 @@ const STEPS: { label: string; states: State[] }[] = [
   { label: "Your approval", states: ["AWAITING_APPROVAL"] },
   { label: "Implement", states: ["IMPLEMENTING"] },
   { label: "Test", states: ["VERIFYING"] },
-  { label: "Review", states: ["REVIEWING"] },
+  { label: "Review", states: ["REVIEWING", "AWAITING_DECISION"] },
   { label: "Done", states: ["COMPLETED"] },
 ];
 
 const ACTIVE: State[] = ["CREATED", "EXPLORING", "PLAN_READY", "IMPLEMENTING", "VERIFYING", "REVIEWING"];
 
+const POLL_MS = 1000;
+const MAX_RETRY_MS = 10_000;
+
+/** Render with key={id}, so switching runs starts from a clean state. */
 export function RunView({ id, onChange }: { id: string; onChange: () => void }) {
   const [run, setRun] = useState<Run | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [offline, setOffline] = useState(false);
+  /** Increased after each decision: polling stops while a run waits for the developer and must start again. */
+  const [decisions, setDecisions] = useState(0);
 
   useEffect(() => {
     let stopped = false;
+    let failures = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const load = async () => {
       try {
         const r = await api.getRun(id);
         if (stopped) return;
         setRun(r);
-        setError(null);
-        if (ACTIVE.includes(r.workflow.state)) timer = setTimeout(load, 1000);
+        setOffline(false);
+        failures = 0;
+        if (ACTIVE.includes(r.workflow.state)) timer = setTimeout(load, POLL_MS);
         else onChange();
       } catch (e) {
-        if (!stopped) setError((e as Error).message);
+        if (stopped) return;
+        // A 4xx answer (e.g. run not found) will not change by asking again; anything else may be temporary.
+        if (e instanceof ApiError && e.status < 500) return setError(e.message);
+        setOffline(true);
+        timer = setTimeout(load, Math.min(POLL_MS * 2 ** failures++, MAX_RETRY_MS));
       }
     };
-    setRun(null);
     void load();
     return () => {
       stopped = true;
       clearTimeout(timer);
     };
-  }, [id, onChange]);
+  }, [id, onChange, decisions]);
 
   if (error) return <p className="error">{error}</p>;
-  if (!run) return <p className="muted">Loading…</p>;
+  const connection = offline && <p className="warning" role="status">Lost the connection to the server. Retrying…</p>;
+  if (!run) return connection || <p className="muted">Loading…</p>;
 
   const refresh = (r: Run) => {
     setRun(r);
+    setDecisions((n) => n + 1);
     onChange();
   };
 
   return (
     <div className="run">
+      {connection}
       <header className="run-header">
         <div>
           <h2>{run.ticket.split(/\r?\n/)[0]}</h2>
           <p className="muted small">
-            Run {run.id.slice(0, 8)} · {run.mode === "demo" ? "demo mode (scripted, no AI)" : `Claude API · ${run.model}`} ·{" "}
+            Run {run.id.slice(0, 8)} · {run.mode !== "claude" ? "demo mode (scripted, no AI)" : `Claude API · ${run.model}`} ·{" "}
             <code>{run.workspaceRoot}</code>
           </p>
         </div>
@@ -66,6 +83,10 @@ export function RunView({ id, onChange }: { id: string; onChange: () => void }) 
       {run.workflow.state === "FAILED" && <p className="error">Run failed: {run.lastError}</p>}
 
       {run.workflow.state === "AWAITING_APPROVAL" && <ApprovalPanel run={run} onDone={refresh} />}
+      {run.workflow.state === "AWAITING_DECISION" && <DecisionPanel run={run} onDone={refresh} />}
+      {run.workflow.state === "COMPLETED" && run.attention && (
+        <p className="warning">You accepted this change as is: {run.attention.join(" ")}</p>
+      )}
       {run.review && <ReviewSection review={run.review} />}
       {run.verification && <VerificationSection results={run.verification} />}
       {run.implementation && (
@@ -75,6 +96,17 @@ export function RunView({ id, onChange }: { id: string; onChange: () => void }) 
           <Diff diff={run.implementation.diff} />
         </section>
       )}
+      {run.previousAttempts?.map((a, i) => (
+        <details className="card" key={i}>
+          <summary>Attempt {i + 1}, before your repair request</summary>
+          <List title="Problems" items={a.attention} />
+          <List title="Your instruction" items={a.feedback ? [a.feedback] : []} />
+          <VerificationSection results={a.verification} />
+          <ReviewSection review={a.review} />
+          <Diff diff={a.implementation.diff} />
+        </details>
+      ))}
+      <UsageSection run={run} />
       {run.plan && <PlanSection plan={run.plan} warnings={run.planWarnings ?? []} replans={run.workflow.replanCount} feedback={run.feedback} />}
       {run.report && (
         <details className="card">
@@ -264,15 +296,16 @@ function Diff({ diff }: { diff: string }) {
   if (!diff.trim()) return <p className="muted">No changes.</p>;
   return (
     <pre className="diff">
-      {diff.split("\n").map((line, i) => {
+      <code>
+      {diff.trimEnd().split("\n").map((line, i) => {
         const cls = line.startsWith("+++") || line.startsWith("---") ? "meta" : line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : line.startsWith("@@") ? "hunk" : line.startsWith("diff ") ? "meta" : "";
         return (
           <span key={i} className={cls}>
             {line}
-            {"\n"}
           </span>
         );
       })}
+      </code>
     </pre>
   );
 }

@@ -139,3 +139,47 @@ planning or code. That still needs one live run (`mode: "claude"`).
   POST bodies. This blocks a malicious website from driving the local API (CSRF); there is no login.
 - Default verification commands are the target repo's own `npm test` / `npm run typecheck` / `npm run lint`.
   Never `npx <pkg>`, which could download and run new code.
+
+---
+
+## D-010 — Run store saves on Windows, and recovery after a restart
+**Status:** ACCEPTED by user (2026-12-17).
+
+**Problem:** Windows refuses to rename over a file that is open (`EPERM`). The UI polls `run.json`, so a save could
+fail; recording that failure could fail the same way, leaving a run in `EXPLORING` forever (seen in run `9599c86b`).
+**Decision:**
+- Reads of `run.json` take the same per-run lock as writes, so the app never blocks itself.
+- The rename is retried for about 2 seconds on `EPERM`/`EACCES`/`EBUSY`, because other programs can hold the file too.
+- At startup, before any request is served, runs that were mid-stage are marked `FAILED` with an explanation.
+  Runs awaiting approval are kept. Recovery starts only once the port is ours, so starting a second server by
+  accident cannot fail the first one's runs. A second server on **another** port shares the data folder and still can.
+
+**Consequences:** If another program holds the file for longer than that, the save still fails. Interrupted runs are
+not resumed; the user starts a new one.
+
+---
+
+## D-011 — A human decides when the result has problems; one repair round
+**Status:** ACCEPTED by user (2026-12-17).
+
+**Problem:** A run with failing tests or a "needs changes" review still ended as `COMPLETED`, and the developer could
+not respond.
+**Decision:**
+- New state `AWAITING_DECISION`. Code decides when it applies (`workflow/attention.ts`): failed, timed-out or missing
+  tests always count, even if the AI reviewer says "looks good".
+- The developer either accepts the change as is (recorded in the report) or requests **one** repair with an optional
+  instruction. The repair keeps the approved write scope, then the same tests and a fresh review run again.
+- The repair is refused if the branch or the changed files were edited since the review, so it never overwrites the
+  developer's work. The failed attempt stays visible in the UI and the report.
+
+**Alternative rejected:** an automatic retry loop. It hides failures, costs tokens without asking, and pushes a model
+towards making tests pass at any price.
+
+---
+
+## D-012 — UI tests, CI and estimated cost
+**Status:** ACCEPTED by user (2026-12-17).
+- UI tests use Testing Library and jsdom. jsdom has no layout, so visual bugs still need a real browser.
+- GitHub Actions runs typecheck, tests and build on Windows and Linux. No API key is used.
+- `\\` in requested paths is treated as a separator on every system, so the path guard behaves the same everywhere.
+- Cost per stage is estimated from list prices in `llm/usageSummary.ts`. Unknown models show "unknown", never $0.

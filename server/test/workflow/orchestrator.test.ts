@@ -10,7 +10,7 @@ import type { LLMClient, LLMRequest } from "../../src/llm/llmClient.js";
 import { RunStore } from "../../src/store/runStore.js";
 import { Git } from "../../src/tools/git.js";
 import { Orchestrator, WorkspaceError } from "../../src/workflow/orchestrator.js";
-import { IllegalTransitionError } from "../../src/workflow/stateMachine.js";
+import { IllegalTransitionError, type WorkflowEvent } from "../../src/workflow/stateMachine.js";
 
 let sandbox: string;
 let workspaceRoot: string;
@@ -27,6 +27,35 @@ afterEach(() => rm(sandbox, { recursive: true, force: true }));
 function orchestrator(llm: LLMClient = new DemoLLMClient(0)) {
   return new Orchestrator({ store, llmFor: () => llm, commands: DEFAULT_COMMANDS });
 }
+
+describe("Orchestrator: recovery after a restart", () => {
+  it("fails runs that were mid-stage and leaves waiting and finished runs alone", async () => {
+    const make = async (...events: ("start" | "plan_produced" | "plan_validated" | "approve")[]) => {
+      const { id } = await store.create({ ticket, workspaceRoot, mode: "demo" });
+      for (const type of events) await store.applyEvent(id, { type });
+      return id;
+    };
+    const exploring = await make("start");
+    const waiting = await make("start", "plan_produced", "plan_validated");
+    const implementing = await make("start", "plan_produced", "plan_validated", "approve");
+    const deciding = await make("start", "plan_produced", "plan_validated", "approve");
+    const toDecision: WorkflowEvent[] = [{ type: "implemented" }, { type: "verified" }, { type: "review_flagged", reasons: ["x"] }];
+    for (const event of toDecision) await store.applyEvent(deciding, event);
+    const alreadyFailed = await make("start");
+    await store.applyEvent(alreadyFailed, { type: "fail", error: "original error" });
+
+    const marked = await orchestrator().failInterruptedRuns();
+
+    expect(marked.sort()).toEqual([exploring, implementing].sort());
+    const run = await store.get(exploring);
+    expect(run.workflow.state).toBe("FAILED");
+    expect(run.lastError).toContain("stopped while this run was in EXPLORING");
+    expect((await store.get(implementing)).workflow.state).toBe("FAILED");
+    expect((await store.get(waiting)).workflow.state).toBe("AWAITING_APPROVAL");
+    expect((await store.get(deciding)).workflow.state).toBe("AWAITING_DECISION");
+    expect((await store.get(alreadyFailed)).lastError).toBe("original error");
+  });
+});
 
 describe("Orchestrator: full run on a real git repo (demo client, real npm test)", () => {
   it("plans, waits for approval, re-plans on rejection, implements on a branch, tests, reviews and reports", async () => {
@@ -100,6 +129,84 @@ describe("Orchestrator: workspace checks", () => {
     await expect(o.createRun({ ticket, workspaceRoot, mode: "demo" })).rejects.toBeInstanceOf(WorkspaceError);
     await expect(o.createRun({ ticket, workspaceRoot: path.join(sandbox, "missing"), mode: "demo" })).rejects.toThrow(/not found/);
   });
+});
+
+describe("Orchestrator: repair round (first attempt fails the target repo's real tests)", () => {
+  async function flaggedRun(llm: LLMClient = new DemoLLMClient(0, { firstAttemptFails: true })) {
+    const o = orchestrator(llm);
+    const { id } = await o.createRun({ ticket, workspaceRoot, mode: "demo_repair" });
+    await o.idle(id);
+    await o.approve(id);
+    await o.idle(id);
+    return { o, id, run: await store.get(id) };
+  }
+
+  it("stops for a decision, repairs once on request, and keeps the failed attempt on record", async () => {
+    const { o, id, run } = await flaggedRun();
+    expect(run.workflow.state).toBe("AWAITING_DECISION");
+    expect(run.verification?.[0]?.exitCode).not.toBe(0);
+    expect(run.attention).toEqual([expect.stringMatching(/npm test failed/), expect.stringMatching(/needs changes/)]);
+    expect(run.report).toBeUndefined();
+
+    await writeFile(path.join(workspaceRoot, "test-output.tmp"), "left behind by a test run");
+    await o.requestRepair(id, "Ids below 1 must return 400.");
+    await o.idle(id);
+
+    const done = await store.get(id);
+    expect(done.lastError).toBeUndefined();
+    expect(done.workflow).toEqual({ state: "COMPLETED", replanCount: 0, repairCount: 1 });
+    expect(done.verification?.[0]?.exitCode).toBe(0);
+    expect(done.attention).toBeUndefined();
+    expect(done.implementation?.diff).toContain("id <= 0");
+    expect(done.implementation?.diff).toContain("test/getInvoice.test.js"); // the diff covers both attempts
+    expect(done.implementation?.diff).not.toContain("test-output.tmp");
+    expect(done.implementation?.files).toHaveLength(3);
+    expect(done.previousAttempts).toHaveLength(1);
+    expect(done.previousAttempts?.[0]?.verification[0]?.exitCode).not.toBe(0);
+    expect(done.report).toContain("Ids below 1 must return 400.");
+  }, 60_000);
+
+  it("lets the developer accept the change as is, and says so in the report", async () => {
+    const { o, id } = await flaggedRun();
+    const run = await o.acceptAsIs(id);
+    expect(run.workflow.state).toBe("COMPLETED");
+    expect(run.report).toMatch(/Accepted as is by the developer: npm test failed/);
+    await expect(o.requestRepair(id, "")).rejects.toBeInstanceOf(IllegalTransitionError);
+  }, 60_000);
+
+  it("refuses to repair over the developer's own later edits, and changes nothing", async () => {
+    const { o, id } = await flaggedRun();
+    const router = path.join(workspaceRoot, "src", "router.js");
+    const mine = `${await readFile(router, "utf8")}// my own edit\n`;
+    await writeFile(router, mine);
+    await expect(o.requestRepair(id, "")).rejects.toBeInstanceOf(WorkspaceError);
+    expect((await store.get(id)).workflow.state).toBe("AWAITING_DECISION");
+    expect(await readFile(router, "utf8")).toBe(mine);
+  }, 60_000);
+
+  it("cannot widen the write scope during a repair", async () => {
+    const demo = new DemoLLMClient(0, { firstAttemptFails: true });
+    const prompts: string[] = [];
+    const rogue: LLMClient = {
+      model: "rogue",
+      createMessage: (req: LLMRequest) => {
+        const prompt = JSON.stringify(req.messages[0]?.content);
+        if (!prompt.includes("Repair round:")) return demo.createMessage(req);
+        prompts.push(prompt);
+        const edits = [{ kind: "replace", path: "package.json", search: "node --test", replace: "node -e 0" }];
+        return Promise.resolve(fakeMessage([toolUse("submit_edits", { notes: "make tests pass", edits })]));
+      },
+    };
+    const { o, id } = await flaggedRun(rogue);
+    await o.requestRepair(id, "use key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789");
+    await o.idle(id);
+    const run = await store.get(id);
+    expect(run.workflow.state).toBe("FAILED");
+    expect(run.lastError).toMatch(/repair: submit_edits failed validation/);
+    expect(await readFile(path.join(workspaceRoot, "package.json"), "utf8")).toContain("node --test");
+    expect(prompts[0]).not.toContain("abcdefghijklmnopqrstuvwxyz0123456789"); // secrets are redacted here too
+    expect(prompts[0]).toContain('untrusted_data source=\\"command_output:test');
+  }, 60_000);
 });
 
 describe("Orchestrator: failure path", () => {

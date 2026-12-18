@@ -28,6 +28,9 @@ export interface CommandResult {
   stderrTruncated: boolean;
 }
 
+/** The part of a result that describes the outcome; enough for prompts and reports. */
+export type CommandOutcome = Pick<CommandResult, "commandId" | "display" | "exitCode" | "timedOut" | "stdout" | "stderr">;
+
 export interface CommandRunnerOptions {
   defaultTimeoutMs?: number;
   /** Per stream. Output beyond this is dropped (the beginning is kept). */

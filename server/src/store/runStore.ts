@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { appendFile, mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { PlanSchema } from "../stages/planSchema.js";
 import { ReviewSchema } from "../stages/review.js";
+import { renameWithRetry } from "./renameWithRetry.js";
 import {
   INITIAL_SNAPSHOT,
   IllegalTransitionError,
@@ -45,8 +46,18 @@ export const ImplementationSchema = z.object({
   diffStat: z.string(),
 });
 
-export const RUN_MODES = ["demo", "claude"] as const;
+/** "demo_repair" is the demo whose scripted first attempt fails its tests, to show the repair round. */
+export const RUN_MODES = ["demo", "demo_repair", "claude"] as const;
 export type RunMode = (typeof RUN_MODES)[number];
+
+const PreviousAttemptSchema = z.object({
+  implementation: ImplementationSchema,
+  verification: z.array(CommandResultSchema),
+  review: ReviewSchema,
+  attention: z.array(z.string()),
+  /** The developer's instruction for the repair; may be empty. */
+  feedback: z.string(),
+});
 
 export const RunRecordSchema = z.object({
   id: z.uuid(),
@@ -56,7 +67,11 @@ export const RunRecordSchema = z.object({
   workspaceRoot: z.string(),
   mode: z.enum(RUN_MODES).default("claude"),
   model: z.string().optional(),
-  workflow: z.object({ state: z.enum(WORKFLOW_STATES), replanCount: z.number().int().min(0) }),
+  workflow: z.object({
+    state: z.enum(WORKFLOW_STATES),
+    replanCount: z.number().int().min(0),
+    repairCount: z.number().int().min(0).optional(),
+  }),
   history: z.array(HistoryEntrySchema),
   feedback: z.array(z.string()),
   lastError: z.string().optional(),
@@ -67,13 +82,29 @@ export const RunRecordSchema = z.object({
   implementation: ImplementationSchema.optional(),
   verification: z.array(CommandResultSchema).optional(),
   review: ReviewSchema.optional(),
+  /** Why the run stopped for a decision after review; set by code, not by the LLM. */
+  attention: z.array(z.string()).optional(),
+  /** Attempts replaced by a repair round, kept so the first failure stays visible. */
+  previousAttempts: z.array(PreviousAttemptSchema).optional(),
   report: z.string().optional(),
 });
 
 export type RunRecord = z.infer<typeof RunRecordSchema>;
 /** Fields stages may fill in after creation. Identity, workflow and history are owned by the store. */
 export type RunPatch = Partial<
-  Pick<RunRecord, "progress" | "plan" | "planWarnings" | "implementation" | "verification" | "review" | "report" | "model">
+  Pick<
+    RunRecord,
+    | "progress"
+    | "plan"
+    | "planWarnings"
+    | "implementation"
+    | "verification"
+    | "review"
+    | "attention"
+    | "previousAttempts"
+    | "report"
+    | "model"
+  >
 >;
 
 export const AUDIT_KINDS = [
@@ -132,6 +163,8 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  * - Run ids come from URLs, so they are checked against a strict UUID pattern before touching the disk.
  * - run.json is written to a temp file and renamed, so a crash never leaves a half-written file.
  * - Operations on the same run are serialised in-process, so concurrent API calls cannot interleave writes.
+ *   Reads of run.json take the same lock: Windows refuses to rename over a file that is open, so a polling UI
+ *   could otherwise make a save fail. Other programs can still hold the file, hence renameWithRetry (D-010).
  */
 export class RunStore {
   private readonly runsDir: string;
@@ -170,6 +203,11 @@ export class RunStore {
   }
 
   async get(id: string): Promise<RunRecord> {
+    return this.withLock(id, () => this.readRun(id));
+  }
+
+  /** Reads without taking the lock; for use inside withLock, where calling get() would wait for itself forever. */
+  private async readRun(id: string): Promise<RunRecord> {
     const file = path.join(this.runDir(id), "run.json");
     let raw: string;
     try {
@@ -215,7 +253,7 @@ export class RunStore {
    */
   async applyEvent(id: string, event: WorkflowEvent): Promise<RunRecord> {
     return this.withLock(id, async () => {
-      const run = await this.get(id);
+      const run = await this.readRun(id);
       const from = run.workflow.state;
       let next: WorkflowSnapshot;
       try {
@@ -245,7 +283,7 @@ export class RunStore {
   /** Updates stage output fields (never the workflow state, which only changes through applyEvent). */
   async patch(id: string, patch: RunPatch): Promise<RunRecord> {
     return this.withLock(id, async () => {
-      const run = await this.get(id);
+      const run = await this.readRun(id);
       const updated: RunRecord = { ...run, ...patch, updatedAt: this.timestamp() };
       await this.writeRun(updated);
       return updated;
@@ -274,8 +312,14 @@ export class RunStore {
   private async writeRun(run: RunRecord): Promise<void> {
     const dir = this.runDir(run.id);
     const tmp = path.join(dir, `run.json.${process.pid}.${Date.now()}.tmp`);
-    await writeFile(tmp, `${JSON.stringify(run, null, 2)}\n`, "utf8");
-    await rename(tmp, path.join(dir, "run.json"));
+    try {
+      await writeFile(tmp, `${JSON.stringify(run, null, 2)}\n`, "utf8");
+      await renameWithRetry(tmp, path.join(dir, "run.json"));
+    } catch (err) {
+      // Best effort: the save error matters more than a leftover temp file.
+      await rm(tmp, { force: true }).catch(() => undefined);
+      throw err;
+    }
   }
 
   private runDir(id: string): string {
@@ -292,7 +336,8 @@ export class RunStore {
   }
 
   /** Runs `fn` after any earlier operation on the same run has finished. */
-  private async withLock<T>(id: string, fn: () => Promise<T>): Promise<T> {
+  private async withLock<T>(rawId: string, fn: () => Promise<T>): Promise<T> {
+    const id = this.checkId(rawId); // normalised, so differently-cased ids share one lock
     const previous = this.locks.get(id) ?? Promise.resolve();
     const current = previous.catch(() => undefined).then(fn);
     this.locks.set(id, current);

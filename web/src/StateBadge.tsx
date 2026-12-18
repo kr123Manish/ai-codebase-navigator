@@ -8,6 +8,7 @@ const LABELS: Record<State, string> = {
   IMPLEMENTING: "implementing",
   VERIFYING: "testing",
   REVIEWING: "reviewing",
+  AWAITING_DECISION: "needs decision",
   COMPLETED: "completed",
   FAILED: "failed",
 };
