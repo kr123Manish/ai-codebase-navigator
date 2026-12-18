@@ -11,7 +11,11 @@ what changed and what is still open. **AI does the thinking; ordinary code decid
 
 ## Why I built this
 
-> _To be written by the author: the personal reason this problem matters._
+I've already had exposure to AI-assisted development and automation in my professional work. We have used AI to accelerate development and subsequently introduced skills, instructions, and automation to make workflows more efficient.
+
+For this project, I wanted to explore a different aspect: How far can we take an AI-driven development workflow when we give it the project context and requirements, rather than providing detailed implementation instructions at every step?
+
+I wanted to understand how an AI agent reasons about an unfamiliar codebase, makes technical decisions, handles failures, and adapts its approach.
 
 ## The problem it solves
 
