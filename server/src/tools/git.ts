@@ -120,7 +120,13 @@ export class Git {
         stdio: ["pipe", "pipe", "pipe"],
         ...(timeoutMs === undefined ? {} : { timeout: timeoutMs }),
       });
-      child.stdin.end(stdin ?? ""); // closed at once when unused, so git never waits for input
+      // git may exit before reading its input. Writing then fails with EPIPE; the exit code already says whether
+      // git succeeded, so that one error is expected here. Any other stream error fails the call.
+      child.stdin.on("error", (err: NodeJS.ErrnoException) => {
+        if (err.code !== "EPIPE") reject(err);
+      });
+      if (stdin === undefined) child.stdin.end();
+      else child.stdin.end(stdin);
       const out: Buffer[] = [];
       const err: Buffer[] = [];
       child.stdout.on("data", (c: Buffer) => out.push(c));
